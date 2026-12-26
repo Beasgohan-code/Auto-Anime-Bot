@@ -1,0 +1,29 @@
+name: import-source
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  import:
+    if: ${{ !contains(github.event.head_commit.message, 'skip-import') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Pull source branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth=1 https://github.com/Beasgohan-code/GOHAN.git freebuff/3d35081bbe15b32b7427d841
+          git checkout -f FETCH_HEAD -- .
+          git add -A
+          if git diff --cached --quiet; then echo "no change"; else git commit -m "Import Auto-Anime-Bot pass 2 [skip-import]"; git push origin HEAD:main; fi
+      - name: Remove workflow
+        run: |
+          git fetch origin main
+          git checkout -B cleanup origin/main
+          git rm -q .github/workflows/import-source.yml
+          git commit -m "Remove one-time import workflow [skip-import]" || exit 0
+          git push origin HEAD:main
