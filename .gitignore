@@ -6,6 +6,7 @@
 # runtime data
 data/
 downloads/
+binary/
 fonts/
 Templates/fonts/
 Templates/assets/

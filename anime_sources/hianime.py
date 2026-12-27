@@ -200,6 +200,13 @@ class HianimeSource(BaseProvider):
                 raise SourceError("Hianime: no m3u8 in embed payload")
 
             master_url = master.group(1).replace("\\/", "/")
+            # The HLS host sits behind Cloudflare: it serves the playlist to
+            # a browser request carrying the embed origin as Referer and
+            # answers everything else with 403.  The resolver already knows
+            # that Referer — it must travel with the stream, otherwise every
+            # download engine (ffmpeg, aria2, curl_cffi, yt-dlp, …) is
+            # bounced by the same challenge the resolver just passed.
+            stream_headers = {"Referer": referer}
             try:
                 m3u8_body = self._get(master_url, headers={"Referer": referer})
                 lines = m3u8_body.splitlines()
@@ -213,11 +220,12 @@ class HianimeSource(BaseProvider):
                         streams.append({
                             "quality": m_res.group(1) if m_res else "auto",
                             "url": urljoin(master_url, target),
+                            "headers": dict(stream_headers),
                         })
             except Exception:
-                streams.append({"quality": "auto", "url": master_url})
+                streams.append({"quality": "auto", "url": master_url, "headers": dict(stream_headers)})
             if not streams:
-                streams.append({"quality": "auto", "url": master_url})
+                streams.append({"quality": "auto", "url": master_url, "headers": dict(stream_headers)})
 
             m_subs = re.search(r'"subtitles":\[(.*?)\]', payload)
             if m_subs:
@@ -234,7 +242,9 @@ class HianimeSource(BaseProvider):
                 raise SourceError(
                     f"Hianime: ZokoAnime failed ({zoko_err}) and MegaPlay fallback had no stream"
                 )
-            streams.append({"quality": "auto", "url": data_fb["file"]})
+            streams.append({"quality": "auto", "url": data_fb["file"],
+                            "headers": ({"Referer": data_fb["referer"]}
+                                        if data_fb.get("referer") else {})})
             for tr in (data_fb.get("tracks") or []):
                 if isinstance(tr, dict) and str(tr.get("kind")) == "captions" and tr.get("file"):
                     subtitles.append(tr["file"])

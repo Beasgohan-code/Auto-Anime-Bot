@@ -250,14 +250,15 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
     """Direct route via megaplay.buzz / vidwish.live (no token, no AES).
 
     ep_id is the hianime-style numeric episode id. Returns
-    {file, tracks[]} or None.
+    {file, tracks[], referer} or None.
     """
     mode = "sub" if mode != "dub" else "dub"
     for domain, base in (("megaplay", MEGAPLAY_URL), ("vidwish", VIDWISH_URL)):
         try:
+            referer = f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/"
             page = _get(
                 f"{base}{ep_id}/{mode}",
-                headers={**_HEADERS, "Referer": f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/"},
+                headers={**_HEADERS, "Referer": referer},
             )
             if page is None:
                 continue
@@ -267,7 +268,7 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
             data = _get_json(
                 f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/stream/getSources?id={m.group(1)}",
                 headers={**_HEADERS, "X-Requested-With": "XMLHttpRequest",
-                         "Referer": f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/"},
+                         "Referer": referer},
             )
             if isinstance(data, dict):
                 src = data.get("sources")
@@ -276,7 +277,8 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
                 # a file is usable here
                 if isinstance(src, dict) and src.get("file"):
                     return {"file": src["file"],
-                            "tracks": data.get("tracks") or []}
+                            "tracks": data.get("tracks") or [],
+                            "referer": referer}
         except Exception as e:
             logger.debug("megaplay fallback failed on %s: %s", domain, e)
     return None

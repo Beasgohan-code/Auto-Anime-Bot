@@ -211,6 +211,25 @@ def _put(progress_q, ev: dict) -> None:
         pass
 
 
+_CURL_CFFI_OK: bool | None = None
+
+
+def curl_cffi_available() -> bool:
+    """True when curl_cffi is importable (Chrome TLS impersonation).
+
+    Cached — the check runs on every engine attempt and the import result
+    cannot change while the process lives.
+    """
+    global _CURL_CFFI_OK
+    if _CURL_CFFI_OK is None:
+        try:
+            import curl_cffi  # noqa: F401
+            _CURL_CFFI_OK = True
+        except Exception:  # noqa: BLE001
+            _CURL_CFFI_OK = False
+    return _CURL_CFFI_OK
+
+
 def _fmt_bytes(n: float) -> str:
     n = float(n or 0)
     for unit in ("B", "KB", "MB", "GB"):
@@ -458,6 +477,13 @@ def _engine_ytdlp(url, dest, headers, progress_q, sample_secs, max_bytes, **kw):
         "http_headers": {"User-Agent": UA, **{k: v for k, v in (headers or {}).items() if v}},
         "progress_hooks": [hook],
     }
+    # Cloudflare's anti-bot challenge answers yt-dlp's plain urllib stack with
+    # "HTTP Error 403 caused by Cloudflare anti-bot challenge; try again with
+    # --extractor-args \"generic:impersonate\"".  That impersonation needs
+    # curl_cffi (a hard dependency) — without it yt-dlp refuses to run, so
+    # the switch is only armed when the import actually works.
+    if curl_cffi_available():
+        opts["extractor_args"] = {"generic": {"impersonate": ["chrome"]}}
     if sample_secs and sample_secs > 0:
         opts["download_ranges"] = lambda info, ydl: [{"start_time": 0, "end_time": sample_secs}]
         opts["force_keyframes_at_cuts"] = False
@@ -529,15 +555,28 @@ def _engine_you_get(url, dest, headers, progress_q, sample_secs, max_bytes, **kw
     if sample_secs or max_bytes:
         raise EngineUnavailable("you-get cannot stop early")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, "-o", str(dest.parent), "-O", dest.name, url]
-    for k, v in (headers or {}).items():
-        if v:
-            cmd[1:1] = ["--header", f"{k}: {v}"]
+    # you-get's option set has NO --header: its parser answers
+    # "error: unrecognized arguments" and exits before a connection is made,
+    # so custom headers cannot be forwarded through this engine.
+    # -O takes the name WITHOUT the extension — you-get appends ".mp4"/".ts"
+    # itself, so the file lands as <stem>.<ext>.
+    cmd = [binary, "-o", str(dest.parent), "-O", dest.stem, url]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
-    if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
+    produced = dest if dest.exists() and dest.stat().st_size > 0 else None
+    if produced is None:
+        candidates = [c for c in dest.parent.glob(dest.stem + ".*")
+                      if c.is_file() and c.stat().st_size > 0]
+        if candidates:
+            produced = max(candidates, key=lambda c: c.stat().st_mtime)
+    if proc.returncode != 0 or produced is None:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
         raise RuntimeError(f"you-get exit {proc.returncode}: {tail[:240]}")
-    return {"path": str(dest), "bytes": dest.stat().st_size}
+    if produced != dest:
+        try:
+            os.replace(produced, dest)
+        except OSError:
+            dest = produced
+    return {"path": str(dest), "bytes": Path(dest).stat().st_size}
 
 
 # --------------------------------------------------------------------------- Wget2
@@ -548,10 +587,17 @@ def _engine_wget2(url, dest, headers, progress_q, sample_secs, max_bytes, **kw):
     if sample_secs or max_bytes:
         raise EngineUnavailable("wget2 early stop not supported")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, "-q", "--show-progress", "-O", str(dest), "--continue", url]
-    for k, v in (headers or {}).items():
-        if v:
-            cmd[1:1] = ["--header", f"{k}: {v}"]
+    # GNU Wget2 has NO "--show-progress" flag — that spelling belonged to the
+    # old wget2 alpha.  The released wget2 rejects it with
+    # "exit 2: Unknown option 'show-progress'", so the engine died before it
+    # ever opened the connection.  Wget2's own switch is
+    # "--progress=TYPE[:STYLE]"; we never parse its output, so it stays off.
+    cmd = [binary, "-q", "-O", str(dest), "--continue", url]
+    # send the browser UA too — wget2's default "Wget2/x.y" UA is refused by
+    # most CDNs (and outright blocked by Cloudflare-fronted ones).
+    all_headers = {"User-Agent": UA, **{k: v for k, v in (headers or {}).items() if v}}
+    for k, v in all_headers.items():
+        cmd += ["--header", f"{k}: {v}"]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
     if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
@@ -567,7 +613,13 @@ def _engine_axel(url, dest, headers, progress_q, sample_secs, max_bytes, **kw):
     if sample_secs or max_bytes:
         raise EngineUnavailable("axel early stop not supported")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, "-q", "-o", str(dest), "-n", "8", url]
+    # axel 2.x takes raw "Key: Value" strings via --header and the browser UA
+    # via --user-agent.  Without them the CDN sees axel's own UA and answers
+    # 403 (it did exactly that in production).
+    cmd = [binary, "-q", "-o", str(dest), "-n", "8", "--user-agent", UA]
+    for k, v in (headers or {}).items():
+        if v and k.lower() != "user-agent":
+            cmd += ["--header", f"{k}: {v}"]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
     if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
@@ -581,15 +633,27 @@ def _engine_nm3u8dlre(url, dest, headers, progress_q, sample_secs, max_bytes, **
     if not binary:
         raise EngineUnavailable("N_m3u8DL-RE not installed")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, url, "--save-dir", str(dest.parent), "--save-name", dest.stem, "--auto-select"]
+    # --tmp-dir keeps N_m3u8DL-RE's scratch (segments, meta json) inside the
+    # job's work dir; by default it would drop them in the bot's cwd.
+    tmp_dir = dest.parent / ".nm3u8"
+    cmd = [binary, url, "--save-dir", str(dest.parent), "--save-name", dest.stem,
+           "--tmp-dir", str(tmp_dir), "--auto-select", "--no-log", "--disable-update-check"]
+    # N_m3u8DL-RE takes "Key: Value" headers via -H/--header (one per flag).
+    # Without the Referer the CDN behind a Cloudflare-fronted host answers 403.
+    all_headers = {"User-Agent": UA, **{k: v for k, v in (headers or {}).items() if v}}
+    for k, v in all_headers.items():
+        cmd += ["--header", f"{k}: {v}"]
+    ff = shutil.which(config.FFMPEG) or shutil.which("ffmpeg")
+    if ff:
+        cmd += ["--ffmpeg-binary-path", ff]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
     produced = dest if dest.exists() else None
     if produced is None:
-        # N_m3u8DL-RE may append .mp4/.mkv
-        for cand in dest.parent.glob(dest.stem + "*"):
-            if cand.is_file() and cand.stat().st_size > 0:
-                produced = cand
-                break
+        # N_m3u8DL-RE appends the container extension (.mp4/.mkv) itself
+        candidates = [c for c in dest.parent.glob(dest.stem + ".*")
+                      if c.is_file() and c.stat().st_size > 0]
+        if candidates:
+            produced = max(candidates, key=lambda c: c.stat().st_mtime)
     if proc.returncode != 0 or produced is None:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
         raise RuntimeError(f"N_m3u8DL-RE exit {proc.returncode}: {tail[:240]}")

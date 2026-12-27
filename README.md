@@ -57,7 +57,7 @@ A fresh, rich-UI Telegram bot that **searches anime & manhua, downloads new epis
 - Unregistered scrapers and catalog classes stay on disk in `sources/scrapers/`; only live healthcheck winners are registered.
 - `python scripts/healthcheck.py` re-tests every source live: search → series/chapters → page list → first image download.
 - Parallel search with per-source timeouts, chapter picker, direct `/dl <source> <url|slug> [chapter]`.
-- Builds **PDF or CBZ** (`/format pdf|cbz`), with live page progress.
+- Builds **PDF or CBZ** (`/format pdf|cbz`), with live page progress. Pages are spooled to disk and written **one at a time** — the old builder decoded every page up front, which needed ~1 GB of RAM for a 70-page chapter and got the instance OOM-killed (the host only sees a restart, never a traceback).
 - Adult sources are hidden unless `MANGA_ADULT_SOURCES=true`.
 
 ### 🔞 Video-tube path (pass 3)
@@ -343,21 +343,28 @@ Every job goes through one engine layer. It picks the best engine for the URL, t
 | Engine | Used for | Notes |
 |---|---|---|
 | `ffmpeg_hls` | HLS / `.m3u8` streams, broken streams | first choice for HLS; copies streams and reports time progress |
-| `ytdlp` | tube pages and generic extractors | first choice for page URLs; extractor stays primary for tube jobs |
+| `ytdlp` | tube pages and generic extractors | first choice for page URLs; extractor stays primary for tube jobs; impersonates a Chrome TLS fingerprint on the generic extractor (`generic:impersonate`) so Cloudflare challenges pass |
 | `aria2_rpc` | direct media | split connections over aria2 JSON-RPC (`ARIA2_RPC`, `ARIA2_SECRET`, `ARIA2_MAX_CONN`) |
 | `aria2_cli` | direct media, torrents | split connections with the `aria2c` binary (`ARIA2C`) |
 | `curl_cffi` | direct media | Chrome TLS impersonation for hosts that block plain clients |
 | `http` | direct media | plain HTTP stream with `Range` resume from a `.part` file |
-| `you_get` | tube pages, generic | you-get extractor for hosts yt-dlp misses |
+| `you_get` | tube pages, generic | you-get extractor for hosts yt-dlp misses (you-get has no `--header` option — custom headers cannot be forwarded here) |
 | `wget2` | direct media | Wget2 multi-connection download with resume |
-| `axel` | direct media | Axel multi-connection accelerator |
-| `nm3u8dlre` | HLS | N_m3u8DL-RE for encrypted / DASH streams |
+| `axel` | direct media | Axel multi-connection accelerator (browser UA via `--user-agent`, stream headers via `--header`) |
+| `nm3u8dlre` | HLS | N_m3u8DL-RE for encrypted / DASH streams; ships in the Docker image |
 
 - Order: page URLs → `ytdlp`, `you_get`; HLS → `ffmpeg_hls`, `nm3u8dlre`; direct media → `aria2_rpc`, `aria2_cli`, `curl_cffi`, `http`, `wget2`, `axel`, `you_get`, `ytdlp`, `ffmpeg_hls`, `nm3u8dlre`. Samples / `max_bytes` skip aria2, wget2, axel and you-get.
 - Override the order with `DOWNLOAD_ENGINES=aria2_cli,http` (optional).
 - `/engines` (admin) shows availability, win / fail counts, success rate, last error and the last winner, with Refresh and Test buttons. `/manage` → 🚀 Engines opens the same card.
 - Dockerfile installs `ffmpeg` and `aria2`; requirements notes list the engine packages and system tools.
-- Tests (`tests/test_engines.py`, 17 tests): real local HTTP server (200/206/416 range resume), real curl_cffi download, fake `aria2c` CLI, mocked aria2 JSON-RPC, mocked yt-dlp (normal + sample cancel), real FFmpeg download, fallback order and stats, stream/tube wrappers, job progress, `/engines` admin view.
+
+#### Headers travel with the stream (Cloudflare)
+
+The HLS hosts behind Cloudflare serve the playlist to a browser request that carries the embed origin as `Referer` and answer **403** to everything else. The resolver already knows that header — it fetched the playlist with it — so every resolved stream ships it and the engine layer forwards it to FFmpeg (`-headers`), aria2/axel/wget2/N_m3u8DL-RE (`--header`), curl_cffi/httpx/yt-dlp (`http_headers`). Without it every engine fails with `HTTP 403` and the job dies.
+
+#### Tests (`tests/test_engines.py`, `tests/test_download_fixes.py`)
+
+Real local HTTP server (200/206/416 range resume), real curl_cffi download, fake `aria2c` CLI, mocked aria2 JSON-RPC, mocked yt-dlp (normal + sample cancel), real FFmpeg download, fallback order and stats, stream/tube wrappers, job progress, `/engines` admin view — plus a Referer-protected HLS host that reproduces the 403 end to end, one test per engine CLI contract, and the streaming manga PDF builder.
 
 ### Revived sources (pass 5 live checks)
 
@@ -649,7 +656,7 @@ docker run -d --name auto-anime-bot --restart unless-stopped \
   --env-file .env -p 8080:8080 auto-anime-bot
 ```
 
-For **Render / Koyeb / Railway / Heroku**: set `PORT` (e.g. `8080`) so the health server answers probes; start command is `python bot.py`. `aria2` (CLI + optional RPC daemon) powers torrents and split-connection downloads; `ffmpeg` powers encoding and the HLS engine.
+For **Render / Koyeb / Railway / Heroku**: set `PORT` (e.g. `8080`) so the health server answers probes; start command is `python bot.py`. `aria2` (CLI + optional RPC daemon) powers torrents and split-connection downloads; `ffmpeg` powers encoding and the HLS engine; the image also ships **N_m3u8DL-RE** (fetched best-effort at build time — if GitHub is unreachable the build still succeeds and the FFmpeg HLS engine is used instead).
 
 ---
 
@@ -659,7 +666,7 @@ For **Render / Koyeb / Railway / Heroku**: set `PORT` (e.g. `8080`) so the healt
 - `python scripts/selfcheck.py --poster`: AniList metadata load + **all 14 poster styles rendered**.
 - `python scripts/healthcheck.py`: **45/45 manga sources**, **5/5 anime providers** and **12/12 tube sources** pass search → resolve → download (image / stream / yt-dlp sample).
 - `python scripts/e2e_test.py`: **43/43 checks** through the mock Telegram client (anime + tube jobs with 5 real encodes, upload, caption, deep-link buttons, callbacks, `/start dl_` delivery, tube handler flow, `/engines` admin view, engine fallback order, revived sources).
-- `pytest -q`: **85 passed**; `ruff check .`: **All checks passed**.
+- `pytest -q`: **101 tests** — 100 pass in this sandbox; `test_encode_upload_and_quality_callback` needs an `ffprobe` binary that is not installed here (it fails on the unmodified tree too). `ruff check .`: **All checks passed**.
 - Not tested here: a live Telegram session (no bot token in this environment) — start the bot with your `.env` and run `/start`; aria2 CLI/RPC against a real aria2 daemon (the VM has no `aria2c`; the Docker image installs it).
 
 ---

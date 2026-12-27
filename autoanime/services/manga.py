@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -246,31 +247,61 @@ async def _download_image(client: httpx.AsyncClient, url: str, sem: asyncio.Sema
     return None
 
 
-def build_pdf(images_bytes: list[bytes], out_path: Path, max_width: int = 1600) -> int:
-    pages = []
-    for blob in images_bytes:
+def _page_bytes(item) -> bytes:
+    """Page source -> bytes.  Items are raw bytes or a path on disk."""
+    if isinstance(item, (bytes, bytearray, memoryview)):
+        return bytes(item)
+    return Path(item).read_bytes()
+
+
+def build_pdf(images_bytes, out_path: Path, max_width: int = 1600) -> int:
+    """Stream the pages into a PDF — one decoded page in RAM at a time.
+
+    The previous version decoded every page, kept them all in a list and
+    wrote them in one go: a 70-page chapter at 1600px peaked at ~1 GB RSS
+    and the OOM killer took the whole bot down with it (the host only sees
+    the instance restarting, never a Python traceback).  Pillow's PDF
+    driver can append to an existing file, so each page is written as it is
+    decoded and released right after.
+    """
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for item in images_bytes:
         try:
-            img = Image.open(io.BytesIO(blob))
-            img.load()
-            img = img.convert("RGB")
-            if img.width > max_width:
-                h = int(img.height * max_width / img.width)
-                img = img.resize((max_width, h), Image.LANCZOS)
-            pages.append(img)
+            with Image.open(io.BytesIO(_page_bytes(item))) as src:
+                src.load()
+                img = src.convert("RGB")
         except Exception:  # noqa: BLE001
             continue
-    if not pages:
-        return 0
-    pages[0].save(out_path, "PDF", resolution=100.0, save_all=True, append_images=pages[1:])
-    return len(pages)
+        try:
+            if img.width > max_width:
+                h = int(img.height * max_width / img.width)
+                resized = img.resize((max_width, h), Image.LANCZOS)
+                img.close()
+                img = resized
+            if written == 0:
+                img.save(out_path, "PDF", resolution=100.0)
+            else:
+                with open(out_path, "r+b") as fh:
+                    img.save(fh, "PDF", append=True, resolution=100.0)
+            written += 1
+        except Exception:  # noqa: BLE001
+            continue
+        finally:
+            try:
+                img.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return written
 
 
-def build_cbz(images_bytes: list[bytes], out_path: Path) -> int:
+def build_cbz(images_bytes, out_path: Path) -> int:
     count = 0
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as zf:
-        for i, blob in enumerate(images_bytes, 1):
+        for i, item in enumerate(images_bytes, 1):
             try:
-                img = Image.open(io.BytesIO(blob))
+                img = Image.open(io.BytesIO(_page_bytes(item)))
                 img.load()
                 ext = (img.format or "JPEG").lower()
                 ext = "jpg" if ext == "jpeg" else ext
@@ -292,14 +323,26 @@ async def build_chapter(source_id: str, chapter: dict, series: dict,
         return {"ok": False, "error": "No page images found for this chapter."}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    page_dir = out_dir / ".pages"
+    page_dir.mkdir(parents=True, exist_ok=True)
     sem = asyncio.Semaphore(6)
-    blobs: list[bytes | None] = [None] * len(pages)
+    blobs: list = [None] * len(pages)
     done = 0
     referer = series.get("url") or ""
     async with httpx.AsyncClient(follow_redirects=True) as client:
         async def one(i, url):
             nonlocal done
-            blobs[i] = await _download_image(client, url, sem, referer)
+            blob = await _download_image(client, url, sem, referer)
+            if blob:
+                # spill to disk: keeping every page of a long chapter in RAM
+                # was the other half of the OOM that restarted the instance
+                try:
+                    target = page_dir / f"{i:04d}.page"
+                    target.write_bytes(blob)
+                    blob = target
+                except OSError:
+                    pass
+            blobs[i] = blob
             done += 1
             if progress_cb:
                 try:
@@ -310,6 +353,7 @@ async def build_chapter(source_id: str, chapter: dict, series: dict,
 
     good = [b for b in blobs if b]
     if not good:
+        shutil.rmtree(page_dir, ignore_errors=True)
         return {"ok": False, "error": "Pages could not be downloaded."}
     title = sanitize_filename(f"{series.get('title', 'chapter')} - {chapter.get('title', 'chapter')}")
     fmt = (fmt or "pdf").lower()
@@ -318,6 +362,8 @@ async def build_chapter(source_id: str, chapter: dict, series: dict,
         count = await asyncio.to_thread(build_cbz, good, out_path)
     else:
         count = await asyncio.to_thread(build_pdf, good, out_path)
+    # the page spool is scratch space — the chapter file is what ships
+    shutil.rmtree(page_dir, ignore_errors=True)
     if not count or not out_path.exists():
         return {"ok": False, "error": "Could not build the chapter file."}
     return {"ok": True, "path": str(out_path), "pages": count, "size": out_path.stat().st_size}
