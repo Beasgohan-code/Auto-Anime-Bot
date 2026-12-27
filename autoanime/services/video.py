@@ -185,7 +185,7 @@ async def resolve_episode(source_id: str, url: str) -> dict | None:
 
 
 def download_video(url: str, workdir, progress_q=None, *, headers: dict | None = None,
-                   title: str = "") -> dict:
+                   title: str = "", job_id: str | None = None) -> dict:
     """Download a video page with yt-dlp (reuses the tube pipeline).
 
     Returns {"ok": bool, "file": path, "engine": str, "error": str}.
@@ -203,7 +203,8 @@ def download_video(url: str, workdir, progress_q=None, *, headers: dict | None =
         headers=dict(headers or {}),
         kind="ytdlp",
     )
-    return tube_service.download_tube(page_url, workdir, progress_q, resolved=resolved)
+    return tube_service.download_tube(page_url, workdir, progress_q, resolved=resolved,
+                                      job_id=job_id)
 
 
 def find_video(workdir: Path) -> str | None:

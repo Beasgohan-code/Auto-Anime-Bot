@@ -19,30 +19,63 @@ import shutil
 _ACTIVE_PROCS: set = set()
 
 
-def register_process(proc) -> None:
+_ACTIVE_PROCS: set = set()          # untagged/legacy processes
+_JOB_PROCS: dict[str, set] = {}     # job_id -> encode processes owned by that job
+
+
+def _kill_proc(proc) -> None:
     try:
-        _ACTIVE_PROCS.add(proc)
+        proc.terminate()
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def register_process(proc, job_id: str | None = None) -> None:
+    """Track an encode subprocess so it can be cancelled by job."""
+    try:
+        if job_id:
+            _JOB_PROCS.setdefault(str(job_id), set()).add(proc)
+        else:
+            _ACTIVE_PROCS.add(proc)
     except Exception:  # noqa: BLE001
         pass
 
 
-def unregister_process(proc) -> None:
+def unregister_process(proc, job_id: str | None = None) -> None:
     try:
         _ACTIVE_PROCS.discard(proc)
+        for procs in _JOB_PROCS.values():
+            procs.discard(proc)
+        for key in [k for k, v in _JOB_PROCS.items() if not v]:
+            del _JOB_PROCS[key]
     except Exception:  # noqa: BLE001
         pass
 
 
-def terminate_all() -> None:
+def terminate_job(job_id: str) -> int:
+    """Terminate ONLY the encode processes registered for this job."""
+    procs = _JOB_PROCS.pop(str(job_id), set())
+    for proc in list(procs):
+        _kill_proc(proc)
+    return len(procs)
+
+
+def terminate_all() -> int:
+    """Owner-only / shutdown path: kill every tracked encode process."""
+    count = 0
+    for procs in list(_JOB_PROCS.values()):
+        for proc in list(procs):
+            _kill_proc(proc)
+            count += 1
+    _JOB_PROCS.clear()
     for proc in list(_ACTIVE_PROCS):
-        try:
-            proc.terminate()
-        except Exception:  # noqa: BLE001
-            try:
-                proc.kill()
-            except Exception:  # noqa: BLE001
-                pass
+        _kill_proc(proc)
+        count += 1
     _ACTIVE_PROCS.clear()
+    return count
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -240,7 +273,8 @@ def encode_video(input_path: str | Path, output_path: str | Path,
                  profile: QualityProfile, *, title: str | None = None,
                  duration: float | None = None,
                  crf_offset: int | None = None,
-                 progress_cb=None, timeout: int | None = None) -> dict:
+                 progress_cb=None, timeout: int | None = None,
+                 job_id: str | None = None) -> dict:
     """Encode one file. Returns {'ok', 'path', 'size', 'error'}.
 
     progress_cb(percent: float, speed: str) is called while encoding.
@@ -266,7 +300,7 @@ def encode_video(input_path: str | Path, output_path: str | Path,
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             errors="ignore", bufsize=1,
         )
-        register_process(proc)
+        register_process(proc, job_id=job_id)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"ffmpeg start failed: {exc}"}
 

@@ -58,33 +58,67 @@ _STATE: dict = {
 }
 
 
-_ACTIVE_PROCS: set = set()
+_ACTIVE_PROCS: set = set()          # untagged/legacy processes
+_JOB_PROCS: dict[str, set] = {}     # job_id -> processes owned by that job
 
 
-def register_process(proc) -> None:
+def _kill_proc(proc) -> None:
     try:
-        _ACTIVE_PROCS.add(proc)
+        proc.terminate()
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def register_process(proc, job_id: str | None = None) -> None:
+    """Track a subprocess so it can be cancelled by job (see terminate_job)."""
+    try:
+        if job_id:
+            _JOB_PROCS.setdefault(str(job_id), set()).add(proc)
+        else:
+            _ACTIVE_PROCS.add(proc)
     except Exception:  # noqa: BLE001
         pass
 
 
-def unregister_process(proc) -> None:
+def unregister_process(proc, job_id: str | None = None) -> None:
     try:
         _ACTIVE_PROCS.discard(proc)
+        for procs in _JOB_PROCS.values():
+            procs.discard(proc)
+        for key in [k for k, v in _JOB_PROCS.items() if not v]:
+            del _JOB_PROCS[key]
     except Exception:  # noqa: BLE001
         pass
 
 
-def terminate_all() -> None:
+def terminate_job(job_id: str) -> int:
+    """Terminate ONLY the processes registered for this job.
+
+    Cancelling one job must never stop another job's download or encoding
+    process — this is the cancellation primitive the job manager uses.
+    """
+    procs = _JOB_PROCS.pop(str(job_id), set())
+    for proc in list(procs):
+        _kill_proc(proc)
+    return len(procs)
+
+
+def terminate_all() -> int:
+    """Owner-only / shutdown path: kill every tracked process."""
+    count = 0
+    for procs in list(_JOB_PROCS.values()):
+        for proc in list(procs):
+            _kill_proc(proc)
+            count += 1
+    _JOB_PROCS.clear()
     for proc in list(_ACTIVE_PROCS):
-        try:
-            proc.terminate()
-        except Exception:  # noqa: BLE001
-            try:
-                proc.kill()
-            except Exception:  # noqa: BLE001
-                pass
+        _kill_proc(proc)
+        count += 1
     _ACTIVE_PROCS.clear()
+    return count
 
 
 class EngineError(RuntimeError):
@@ -348,7 +382,7 @@ def _engine_aria2_cli(url, dest, headers, progress_q, sample_secs, max_bytes, **
     cmd.append(url)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             errors="ignore", cwd=str(dest.parent))
-    register_process(proc)
+    register_process(proc, job_id=kw.get("job_id"))
     tail: list[str] = []
     for line in proc.stdout or []:
         line = line.strip()
@@ -362,7 +396,7 @@ def _engine_aria2_cli(url, dest, headers, progress_q, sample_secs, max_bytes, **
             sp = re.search(r"([\d.]+[KMGT]?i?B/s)", line)
             _put(progress_q, {"percent": f"{m.group(1)}%", "speed": sp.group(1) if sp else ""})
     code = proc.wait()
-    unregister_process(proc)
+    unregister_process(proc, job_id=kw.get("job_id"))
     produced = dest if dest.exists() else None
     if code != 0 or produced is None:
         if part.exists():
@@ -681,9 +715,12 @@ _ENGINES = {
 # --------------------------------------------------------------------------- public API
 def download(url: str, dest_dir: str | Path, filename: str, *, headers: dict | None = None,
              order: list[str] | None = None, progress_q=None, sample_secs: int = 0,
-             max_bytes: int = 0, kind: str = "auto", label: str = "") -> dict:
+             max_bytes: int = 0, kind: str = "auto", label: str = "",
+             job_id: str | None = None) -> dict:
     """Download ``url`` with engine fallback.
 
+    ``job_id`` tags any subprocess an engine spawns so the job manager can
+    cancel it in isolation (see ``terminate_job``).
     Returns {"ok": True, "path", "engine", "tried":[{engine, ok, error}], "partial"}.
     Raises EngineError when every engine fails.
     """
@@ -695,7 +732,7 @@ def download(url: str, dest_dir: str | Path, filename: str, *, headers: dict | N
     for name in engines:
         fn = _ENGINES[name]
         try:
-            res = fn(url, dest, headers or {}, progress_q, sample_secs, max_bytes)
+            res = fn(url, dest, headers or {}, progress_q, sample_secs, max_bytes, job_id=job_id)
         except EngineUnavailable as exc:
             log.debug("engine %s skipped: %s", name, exc)
             tried.append({"engine": name, "ok": False, "skipped": str(exc)})

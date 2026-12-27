@@ -295,6 +295,14 @@ def _make_episode_job(sel: dict, ep_num: str, ep: dict, quality_indices: list[in
     )
 
 
+def _queued_card_note(job) -> str:
+    """Warning line for the queued card when the durable write failed."""
+    if (getattr(job, "extra", None) or {}).get("persist_failed"):
+        return ("⚠️ Not saved to the durable queue (database write failed) — "
+                "this job will be lost if the bot restarts. ")
+    return ""
+
+
 async def _enqueue(client, cb, token: str, ep_num: str, quality_indices: list[int]) -> None:
     entry = ANIME_CACHE.get(token)
     if not entry or not entry.get("selected") or not entry["selected"].get("current_ep"):
@@ -313,6 +321,7 @@ async def _enqueue(client, cb, token: str, ep_num: str, quality_indices: list[in
             cards.simple_card("✅ Job queued",
                               f"<b>{escape(job.title)}</b> — Episode {escape(str(ep_num))}<br/>"
                               f"Qualities: {', '.join(escape(q) for q in job.qualities)}<br/>"
+                              f"{_queued_card_note(job)}"
                               "Live progress will show here."),
         )
 

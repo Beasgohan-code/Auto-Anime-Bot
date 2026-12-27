@@ -82,7 +82,8 @@ def _ydl_options(workdir: Path, headers: dict, progress_hook, sample_secs: int =
 
 
 def download_tube(url: str, workdir, progress_q=None, *, resolved: ResolvedStream | None = None,
-                  source_id: str | None = None, sample_secs: int = 0, max_bytes: int = 0) -> dict:
+                  source_id: str | None = None, sample_secs: int = 0, max_bytes: int = 0,
+                  job_id: str | None = None) -> dict:
     """Resolve (if needed) and download a tube video with yt-dlp.
 
     Returns {"ok": bool, "file": path, "resolved": dict, "error": str}.
@@ -181,6 +182,7 @@ def download_tube(url: str, workdir, progress_q=None, *, resolved: ResolvedStrea
         fb = engines.download(
             target, workdir, filename, headers=headers, progress_q=progress_q,
             sample_secs=sample_secs, max_bytes=max_bytes, kind="tube", label=res.title or url,
+            job_id=job_id,
         )
     except Exception as exc:  # noqa: BLE001
         err = f"{ytdlp_err + '; ' if ytdlp_err else ''}fallback engines failed: {exc}"[:400]

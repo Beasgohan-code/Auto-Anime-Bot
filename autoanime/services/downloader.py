@@ -19,7 +19,12 @@ VIDEO_EXTS = (".mp4", ".mkv", ".m4v", ".webm", ".mov", ".ts", ".avi")
 
 
 def split_video(path: str | Path, max_bytes: int) -> list[str]:
-    """Split a too-large video into stream-copied parts."""
+    """Split a too-large video into stream-copied parts.
+
+    Validates the ffmpeg exit code, removes stale parts from earlier
+    attempts, and rejects empty or oversized parts — the uploader must
+    never receive broken files.
+    """
     path = Path(path)
     meta = probe_media(path)
     dur = meta.get("duration") or 0
@@ -28,13 +33,32 @@ def split_video(path: str | Path, max_bytes: int) -> list[str]:
         return []
     part_dur = max(60.0, dur * (max_bytes / size) * 0.92)
     out_pattern = path.with_name(path.stem + ".part%03d" + path.suffix)
+    # stale parts from previous attempts would pollute the result glob
+    for stale in path.parent.glob(path.stem + ".part*" + path.suffix):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
     ffmpeg = shutil.which(config.FFMPEG) or config.FFMPEG
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(path),
            "-c", "copy", "-map", "0", "-f", "segment",
            "-segment_time", f"{part_dur:.1f}", "-reset_timestamps", "1", str(out_pattern)]
-    subprocess.run(cmd, capture_output=True, timeout=config.ENCODE_TIMEOUT)
+    proc = subprocess.run(cmd, capture_output=True, timeout=config.ENCODE_TIMEOUT)
+    if proc.returncode != 0:
+        tail = " | ".join(ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()[-3:] if ln.strip()) if proc.stderr else ""
+        raise RuntimeError(f"ffmpeg split failed (exit {proc.returncode}): {tail[:300]}")
     prefix = path.stem + ".part"
-    return sorted(str(p) for p in path.parent.glob(prefix + "*" + path.suffix))
+    parts: list[str] = []
+    for part in sorted(path.parent.glob(prefix + "*" + path.suffix)):
+        if not part.is_file() or part.stat().st_size == 0:
+            raise RuntimeError(f"split produced an empty part: {part.name}")
+        if part.stat().st_size > max_bytes:
+            raise RuntimeError(f"split part exceeds the upload limit: {part.name} "
+                               f"({part.stat().st_size / 1048576:.0f} MB > {max_bytes / 1048576:.0f} MB)")
+        parts.append(str(part))
+    if not parts:
+        raise RuntimeError("ffmpeg split produced no parts")
+    return parts
 
 
 async def upload_media(client, chat_id: int, path: str | Path, caption: str = "",
@@ -66,6 +90,8 @@ async def upload_media(client, chat_id: int, path: str | Path, caption: str = ""
     total_parts = len(parts)
     for i, part in enumerate(parts, 1):
         part_size = part.stat().st_size
+        if part_size <= 0:
+            raise RuntimeError(f"Empty part before upload: {part.name}")
         meta = await asyncio.to_thread(probe_media, part)
         part_caption = caption if total_parts == 1 else f"{caption}\n<i>(part {i}/{total_parts})</i>"
         part_caption = (part_caption or "")[:1024]

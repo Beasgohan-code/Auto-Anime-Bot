@@ -57,6 +57,8 @@ async def _panel_card() -> str:
         ("📦 Queue", str(manager.queue_size())),
         ("✅ Jobs done", str(stats.get("done", 0))),
         ("❌ Jobs failed", str(stats.get("failed", 0))),
+        ("⏹️ Jobs cancelled", str(stats.get("cancelled", 0))),
+        ("💾 Persist errors", str(stats.get("persist_errors", 0))),
         ("🧩 Encoding", escape(await encoding_policy.describe())),
         ("🎭 Premium emoji", escape(_emoji_status())),
         ("🧪 Vendors", escape(vendor_summary(include_adult=True))),

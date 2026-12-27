@@ -148,6 +148,10 @@ def _jsonable(value) -> bool:
     return False
 
 
+# Work dirs whose cleanup could not be confirmed (see JobManager._safe_cleanup).
+_PENDING_CLEANUPS: dict[str, dict] = {}
+
+
 class JobManager:
     def __init__(self):
         self.queue: asyncio.Queue = asyncio.Queue()
@@ -155,7 +159,9 @@ class JobManager:
         self.client = None
         self.active: dict[str, Job] = {}
         self.recent: dict[str, Job] = {}
-        self.stats = {"done": 0, "failed": 0, "queued": 0}
+        self.stats = {"done": 0, "failed": 0, "queued": 0,
+                      "cancelled": 0, "persist_errors": 0, "cleanup_deferred": 0}
+        self._run_tasks: dict[str, asyncio.Task] = {}
         self._started = False
         self._persist = True
 
@@ -187,10 +193,15 @@ class JobManager:
         return job.id
 
     # ------------------------------------------------------- crash-safe queue
-    async def _persist_job(self, job: Job) -> None:
-        """Write a queued job to the database so a restart does not lose it."""
+    async def _persist_job(self, job: Job) -> bool:
+        """Write a queued job to the database so a restart does not lose it.
+
+        Returns False — and flags the job + alerts the owner — when the
+        write fails, so callers never present a memory-only job as durably
+        queued.
+        """
         if not self._persist:
-            return
+            return True
         try:
             from autoanime import db as db_module
             payload = json.dumps({
@@ -213,26 +224,43 @@ class JobManager:
                 "encode": job.encode,
             }, ensure_ascii=False)
             await db_module.db.save_queued_job(job.id, payload)
+            return True
         except Exception as exc:  # noqa: BLE001
+            self.stats["persist_errors"] += 1
+            job.extra["persist_failed"] = True
             log.warning("could not persist job %s: %s", job.id, exc)
+            try:
+                from autoanime.services.errorlog import report_error
+                await report_error("Queue persistence failed", exc,
+                                   context={"Job id": job.id, "Title": job.title,
+                                            "Note": "job is memory-only until restart"})
+            except Exception:  # noqa: BLE001
+                pass
+            return False
 
-    async def _mark_persisted(self, job: Job, status: str) -> None:
+    async def _mark_persisted(self, job: Job, status: str) -> bool:
         if not self._persist:
-            return
+            return True
         try:
             from autoanime import db as db_module
             await db_module.db.mark_job_status(job.id, status)
+            return True
         except Exception as exc:  # noqa: BLE001
-            log.debug("could not update job %s: %s", job.id, exc)
+            self.stats["persist_errors"] += 1
+            log.warning("could not update job %s (%s): %s", job.id, status, exc)
+            return False
 
-    async def _drop_persisted(self, job: Job) -> None:
+    async def _drop_persisted(self, job: Job) -> bool:
         if not self._persist:
-            return
+            return True
         try:
             from autoanime import db as db_module
             await db_module.db.drop_queued_job(job.id)
+            return True
         except Exception as exc:  # noqa: BLE001
-            log.debug("could not drop job %s: %s", job.id, exc)
+            self.stats["persist_errors"] += 1
+            log.warning("could not drop job %s: %s", job.id, exc)
+            return False
 
     async def recover(self) -> int:
         """Re-queue jobs that were waiting when the process died.
@@ -303,47 +331,138 @@ class JobManager:
             job = await self.queue.get()
             self.active[job.id] = job
             await self._mark_persisted(job, "running")
+            run_task = asyncio.create_task(self._execute(job))
+            self._run_tasks[job.id] = run_task
             try:
-                if job.kind == "manga":
-                    await self._run_manga(job)
-                else:
-                    await self._run_episode(job)
-                self.stats["done"] += 1
-                await self._drop_persisted(job)
+                await run_task
             except asyncio.CancelledError:
-                job.cancelled = True
-                await self._mark_persisted(job, "queued")
-                try:
-                    from autoanime.services import engines as _engines
-                    _engines.terminate_all()
-                except Exception:  # noqa: BLE001
+                if run_task.cancelled():
+                    # this JOB was cancelled (cancel_job) — _execute already
+                    # handled it; the worker loop itself must survive
                     pass
-                try:
-                    from autoanime.services import encoder as _encoder
-                    _encoder.terminate_all()
-                except Exception:  # noqa: BLE001
-                    pass
-                raise
-            except Exception as exc:  # noqa: BLE001
-                self.stats["failed"] += 1
-                log.exception("job %s failed: %s", job.id, exc)
-                await self._mark_persisted(job, "failed")
-                await self._fail(job, str(exc) or type(exc).__name__)
-                try:
-                    from autoanime.services.errorlog import report_error
-                    await report_error(
-                        "Job failed", exc,
-                        context={"Job": f"{job.title} — {job.kind} "
-                                        f"E{job.episode}",
-                                 "Kind": job.kind, "Job id": job.id,
-                                 "Chat": job.chat_id, "User": job.user_id},
-                        chat_id=job.chat_id)
-                except Exception:  # noqa: BLE001
-                    pass
+                else:
+                    # the WORKER was cancelled (shutdown) — stop this job too
+                    if not run_task.done():
+                        run_task.cancel()
+                        await asyncio.gather(run_task, return_exceptions=True)
+                    raise
+            except Exception:  # noqa: BLE001
+                pass  # _execute handles its own failures; keep the worker alive
             finally:
+                self._run_tasks.pop(job.id, None)
                 self.active.pop(job.id, None)
                 self._remember(job)
                 self.queue.task_done()
+
+    async def _execute(self, job: Job) -> None:
+        """Run one job in its own task so it can be cancelled in isolation."""
+        if job.cancelled:
+            # cancelled while still queued — skip the work entirely
+            self.stats["cancelled"] += 1
+            await self._drop_persisted(job)
+            await self._notify_cancelled(job)
+            return
+        try:
+            if job.kind == "manga":
+                await self._run_manga(job)
+            else:
+                await self._run_episode(job)
+            self.stats["done"] += 1
+            await self._drop_persisted(job)
+        except asyncio.CancelledError:
+            await self._on_cancelled(job)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self.stats["failed"] += 1
+            log.exception("job %s failed: %s", job.id, exc)
+            await self._mark_persisted(job, "failed")
+            await self._fail(job, str(exc) or type(exc).__name__)
+            try:
+                from autoanime.services.errorlog import report_error
+                await report_error(
+                    "Job failed", exc,
+                    context={"Job": f"{job.title} — {job.kind} "
+                                    f"E{job.episode}",
+                             "Kind": job.kind, "Job id": job.id,
+                             "Chat": job.chat_id, "User": job.user_id},
+                    chat_id=job.chat_id)
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _on_cancelled(self, job: Job) -> None:
+        """A RUNNING job was cancelled — stop ONLY this job's processes."""
+        job.cancelled = True
+        self.stats["cancelled"] += 1
+        for mod_name in ("engines", "encoder"):
+            try:
+                import importlib
+                mod = importlib.import_module(f"autoanime.services.{mod_name}")
+                mod.terminate_job(job.id)
+            except Exception:  # noqa: BLE001
+                pass
+        if (job.extra or {}).get("cancel_reason") == "user":
+            await self._drop_persisted(job)      # user cancel → do not recover
+        else:
+            await self._mark_persisted(job, "queued")  # shutdown → recoverable
+        await self._notify_cancelled(job)
+
+    async def _notify_cancelled(self, job: Job) -> None:
+        if not self.client:
+            return
+        try:
+            text = (f"<h3>⏹️ Job cancelled</h3>"
+                    f"<p><b>{escape(job.title)}</b>"
+                    + (f" — Episode {escape(job.episode)}" if job.kind != "manga" else "")
+                    + "</p><p>The job was stopped. Other queued jobs were not affected.</p>")
+            await send_card(self.client, job.chat_id, text,
+                            kb([btn("🏠 Home", "home", style=PRIMARY)]))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _queued_items(self) -> list:
+        """Snapshot of jobs still waiting in the queue (best effort)."""
+        try:
+            return list(self.queue._queue)  # noqa: SLF001 — no public snapshot API
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def cancel_job(self, job_id: str) -> bool:
+        """Cancel ONE job (active or queued). Other jobs are never touched.
+
+        Returns True when a matching job was found and marked for cancel.
+        """
+        job = self.active.get(job_id)
+        if job is not None:
+            job.cancelled = True
+            job.extra["cancel_reason"] = "user"
+            task = self._run_tasks.get(job_id)
+            if task and not task.done():
+                task.cancel()
+            return True
+        for item in self._queued_items():
+            if isinstance(item, Job) and item.id == job_id:
+                item.cancelled = True
+                item.extra["cancel_reason"] = "user"
+                return True
+        return False
+
+    async def cancel_all(self) -> int:
+        """Explicit owner-only action: cancel every active and queued job."""
+        count = 0
+        for job_id, task in list(self._run_tasks.items()):
+            job = self.active.get(job_id)
+            if job is not None:
+                job.cancelled = True
+                job.extra["cancel_reason"] = "user"
+            if task and not task.done():
+                task.cancel()
+            count += 1
+        for item in self._queued_items():
+            if isinstance(item, Job) and not item.cancelled:
+                item.cancelled = True
+                item.extra["cancel_reason"] = "user"
+                count += 1
+        return count
 
     def _remember(self, job: Job) -> None:
         """Keep a bounded history of finished jobs so the owner can act on them."""
@@ -378,16 +497,81 @@ class JobManager:
         except Exception:
             pass
 
-    async def _safe_cleanup(self, job: Job, workdir: Path) -> None:
-        """Wait for background work to finish, then remove the work dir."""
-        for fut in list((job.extra or {}).get("futures", [])):
-            if not getattr(fut, "done", lambda: True)():
-                try:
-                    await asyncio.wait_for(asyncio.shield(fut), timeout=10.0)
-                except Exception:  # noqa: BLE001
-                    pass
-        if not config.KEEP_SOURCE_AFTER_ENCODE:
+    async def _safe_cleanup(self, job: Job, workdir: Path, *,
+                            wait_secs: float | None = None,
+                            retry_delays: tuple[float, ...] = (60.0, 120.0, 300.0, 600.0)) -> None:
+        """Stop this job's subprocesses, wait for its background work, then
+        remove the work dir.
+
+        A work dir that is still in use is NEVER deleted — cleanup is
+        deferred and retried later; dirs that stay busy are reported to the
+        owner instead of corrupting running work.
+        """
+        wait_secs = config.CLEANUP_WAIT_SECS if wait_secs is None else wait_secs
+        futs = [f for f in list((job.extra or {}).get("futures", []))
+                if asyncio.isfuture(f) and not f.done()]
+        for mod_name in ("engines", "encoder"):
+            try:
+                import importlib
+                mod = importlib.import_module(f"autoanime.services.{mod_name}")
+                mod.terminate_job(job.id)
+            except Exception:  # noqa: BLE001
+                pass
+        if futs:
+            try:
+                await asyncio.wait(futs, timeout=wait_secs)
+            except Exception:  # noqa: BLE001
+                pass
+        running = [f for f in futs if not f.done()]
+        if running:
+            for f in running:
+                f.cancel()
+            try:
+                await asyncio.wait(running, timeout=5.0)
+            except Exception:  # noqa: BLE001
+                pass
+            running = [f for f in running if not f.done()]
+        if running:
+            self.stats["cleanup_deferred"] += 1
+            _PENDING_CLEANUPS[job.id] = {"path": str(workdir), "attempts": 0}
+            log.warning("cleanup deferred for job %s — %d background task(s) still running (%s)",
+                        job.id, len(running), workdir)
+            asyncio.create_task(self._retry_cleanup(job, workdir, running, retry_delays))
+            return
+        self._remove_workdir(job, workdir)
+
+    def _remove_workdir(self, job: Job | None, workdir: Path) -> None:
+        _PENDING_CLEANUPS.pop(job.id if job else "", None)
+        if config.KEEP_SOURCE_AFTER_ENCODE:
+            return
+        try:
+            shutil.rmtree(workdir)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("workdir removal failed for job %s (%s): %s — best effort",
+                        job.id if job else "?", workdir, exc)
             shutil.rmtree(workdir, ignore_errors=True)
+
+    async def _retry_cleanup(self, job: Job, workdir: Path,
+                             futs: list, delays: tuple[float, ...]) -> None:
+        """Retry a deferred cleanup until the background work is done."""
+        for delay in delays:
+            await asyncio.sleep(delay)
+            futs = [f for f in futs if asyncio.isfuture(f) and not f.done()]
+            if not futs:
+                self._remove_workdir(job, workdir)
+                return
+        _PENDING_CLEANUPS[job.id] = {"path": str(workdir), "attempts": len(delays),
+                                     "abandoned": True}
+        log.error("workdir cleanup abandoned for job %s — %s is still in use",
+                  job.id, workdir)
+        try:
+            from autoanime.services.errorlog import report_error
+            await report_error("Workdir cleanup abandoned",
+                               f"{workdir} stayed busy after {len(delays)} retries; "
+                               "the directory was kept to protect running work.",
+                               context={"Job id": job.id, "Title": job.title})
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------ render
     @staticmethod
@@ -462,7 +646,8 @@ class JobManager:
         def worker():
             try:
                 res = video_service.download_video(job.url, workdir, dl_q,
-                                                   title=job.extra.get("video_title") or job.title)
+                                                   title=job.extra.get("video_title") or job.title,
+                                                   job_id=job.id)
                 if res.get("ok"):
                     return res
                 return {"ok": False, "error": res.get("error") or "yt-dlp download failed"}
@@ -508,6 +693,7 @@ class JobManager:
             try:
                 res = tube_service.download_tube(
                     job.url, workdir, dl_q, source_id=job.source or None,
+                    job_id=job.id,
                 )
                 if res.get("ok"):
                     return res
@@ -700,7 +886,7 @@ class JobManager:
                 None,
                 lambda: encode_video(
                     source_file, out, prof, title=f"{job.title} - Episode {job.episode}",
-                    duration=duration, progress_cb=enc_cb,
+                    duration=duration, progress_cb=enc_cb, job_id=job.id,
                 ),
             )
             job.extra.setdefault("futures", []).append(enc_future)
