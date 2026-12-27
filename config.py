@@ -45,7 +45,7 @@ def _ids(name: str) -> set[int]:
 # Branding
 # ============================================================================
 BOT_NAME = _get("BOT_NAME", "Auto Anime Bot")
-VERSION = _get("VERSION", "1.0.0")
+VERSION = _get("VERSION", "1.1.0")
 BOT_REPO = _get("BOT_REPO", "https://github.com/Beasgohan-code/Auto-Anime-Bot")
 MAIN_CHANNEL_URL = _get("MAIN_CHANNEL_URL", "https://t.me/")
 SUPPORT_URL = _get("SUPPORT_URL", "https://t.me/")
@@ -194,7 +194,7 @@ TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube so
 # the bot owner has Telegram Premium (Bot API 9.4), otherwise Telegram
 # rejects the custom emoji and the bot falls back to the standard one.
 PREMIUM_EMOJI = _get("PREMIUM_EMOJI", "")
-PREMIUM_EMOJI_SEED = _bool("PREMIUM_EMOJI_SEED", False)
+PREMIUM_EMOJI_SEED = _bool("PREMIUM_EMOJI_SEED", True)
 
 # /start images (random pick). Empty list = plain rich text card.
 START_IMAGES = [u.strip() for u in _get(

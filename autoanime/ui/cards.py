@@ -31,9 +31,10 @@ shell = _shell
 # ---------------------------------------------------------------- home / help
 def home_card(name: str, user_name: str, stats: dict) -> str:
     body = (
-        f"<p>Hey <b>{escape(user_name)}</b> 👋 — welcome to <b>{escape(name)}</b>.<br/>"
-        "Search anime, download manhua, grab <b>5 qualities</b> of every episode, "
-        "make posters, and auto-post new episodes.</p>"
+        f"<p>Hey <b>{escape(user_name)}</b> 👋 — welcome to <b>{escape(name)}</b>.</p>"
+        "<blockquote expandable>Search anime across <b>146 sites</b>, download "
+        "manhua as PDF/CBZ, grab <b>5 qualities</b> of every episode, make "
+        "posters in 14 styles, and auto-post new episodes to your channel.</blockquote>"
         + rich_kv_table([
             ("🎬 Anime sources", str(stats.get("anime_sources", 0))),
             ("🏙️ Anime sites", str(stats.get("anime_sites", 0))),
@@ -98,9 +99,9 @@ def search_header(query: str, count: int, providers: int, sites: int | None = No
     if sites is not None:
         rows.append(("🏙️ Anime sites", str(sites)))
     body = (
-        f"<p>Results for <b>“{escape(query)}”</b></p>"
+        f"<p>Results for <b>“{escape(query)}”</b> — best matches first.</p>"
         + rich_kv_table(rows)
-        + rich_note("Pick a title to see episodes.", expandable=False)
+        + rich_note("🥇🥈🥉 top matches · tap a title to see episodes.", expandable=False)
     )
     return _shell("🔍 Anime search", body)
 

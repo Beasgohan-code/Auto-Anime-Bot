@@ -301,7 +301,7 @@ def test_seeding_does_not_clobber_an_explicit_mapping():
         emoji_service.set_mapping({glyph: explicit_id})
         seeded = await emoji_service.seed_catalogue(persist=False)
         assert seeded == len(emoji_catalogue.CATALOGUE)
-        # the explicit /setemoji value survives the seed
+        # the explicit override survives the seed
         assert emoji_service.emoji_id_for(glyph) == explicit_id
 
         # overwrite=True swaps it for the catalogue value
@@ -339,15 +339,6 @@ def test_environment_map_is_active_without_a_database_row(monkeypatch):
     asyncio.run(run())
 
 
-def test_seedemoji_is_owner_only():
-    from autoanime.handlers import owner
-
-    src = open(owner.__file__, encoding="utf-8").read()
-    start = src.index("async def seedemoji_cmd")
-    body = src[start:src.index("\nasync def ", start + 10)]
-    # the guard must run before anything is seeded
-    assert body.index("is_owner(message.from_user.id)") < body.index("seed_catalogue")
-    assert "_deny" in body
 
 
 def test_catalogue_module_has_no_telegram_dependency():
@@ -773,7 +764,7 @@ def test_owner_commands_are_registered():
     from autoanime.handlers import _command_map
 
     cmds = _command_map()
-    for name in ("owner", "setemoji", "delemoji", "seedemoji", "encmode"):
+    for name in ("owner", "encmode", "vendors"):
         assert name in cmds
 
 
@@ -907,3 +898,184 @@ def test_service_log_channel_falls_back_to_log_channel():
         assert service_log.service_log_channel() == -100999
     finally:
         config.SERVICE_LOG_CHANNEL = original
+
+
+# ---------------------------------------------------------------------------
+# TG-thinking search UX
+# ---------------------------------------------------------------------------
+def test_thinking_card_animates_and_shows_the_query():
+    from autoanime.ui.thinking import SPINNER, thinking_card
+
+    frame0 = thinking_card("Searching anime", "solo leveling", 0)
+    frame3 = thinking_card("Searching anime", "solo leveling", 3, elapsed=4.2)
+    assert SPINNER[0] in frame0 and SPINNER[3] in frame3
+    assert "solo leveling" in frame0
+    assert "4s" in frame3          # live elapsed timer
+    assert frame0 != frame3        # the card visibly changes
+
+
+def test_run_thinking_drives_the_panel_then_returns_the_result(monkeypatch):
+    import autoanime.ui.thinking as thinking_mod
+    from autoanime.ui.thinking import run_thinking
+
+    sent: list[str] = []
+    finished: list[str] = []
+
+    class FakePanel:
+        def __init__(self, html):
+            sent.append(html)
+
+        async def start(self):
+            pass
+
+        async def update(self, html, force=False):
+            sent.append(html)
+
+        async def finish(self, html, reply_markup=None):
+            finished.append(html)
+
+    class FakeLivePanel:
+        def __init__(self, client, chat_id, html, min_interval=3.0, **kw):
+            self.panel = FakePanel(html)
+
+        async def start(self):
+            await self.panel.start()
+
+        async def update(self, html, force=False):
+            await self.panel.update(html, force=force)
+
+        async def finish(self, html, reply_markup=None):
+            await self.panel.finish(html)
+
+    monkeypatch.setattr(thinking_mod, "LivePanel", FakeLivePanel)
+
+    async def search():
+        await asyncio.sleep(0.12)
+        return ["hit"]
+
+    async def run():
+        return await run_thinking(object(), 42, "Searching anime", "q",
+                                  search(), min_interval=0.05)
+
+    panel, result = asyncio.run(run())
+    assert result == ["hit"]
+    assert len(sent) >= 2           # initial frame + at least one update
+    assert sent[0] != sent[-1]      # the card animated
+
+
+def test_run_thinking_replaces_a_frozen_card_on_failure(monkeypatch):
+    import autoanime.ui.thinking as thinking_mod
+    from autoanime.ui.thinking import run_thinking
+
+    finished: list[str] = []
+
+    class FakePanel:
+        def __init__(self, html):
+            pass
+
+        async def start(self):
+            pass
+
+        async def update(self, html, force=False):
+            pass
+
+        async def finish(self, html, reply_markup=None):
+            finished.append(html)
+
+    class FakeLivePanel:
+        def __init__(self, client, chat_id, html, min_interval=3.0, **kw):
+            self.panel = FakePanel(html)
+
+        async def start(self):
+            await self.panel.start()
+
+        async def update(self, html, force=False):
+            await self.panel.update(html, force=force)
+
+        async def finish(self, html, reply_markup=None):
+            await self.panel.finish(html)
+
+    monkeypatch.setattr(thinking_mod, "LivePanel", FakeLivePanel)
+
+    async def boom():
+        raise RuntimeError("site exploded")
+
+    async def run():
+        try:
+            await run_thinking(object(), 42, "Searching", "q", boom())
+        except RuntimeError:
+            return True
+        return False
+
+    assert asyncio.run(run()) is True
+    assert finished and "Search failed" in finished[0]
+
+
+def test_top_results_wear_medals():
+    from autoanime.ui.templates import search_result_buttons
+
+    results = [{"title": f"Title {i}"} for i in range(12)]
+    markup = search_result_buttons("tok", results, page=1)
+    flat = [b for r in markup.inline_keyboard for b in r]
+    assert flat[0].text.startswith("🥇")
+    assert flat[1].text.startswith("🥈")
+    assert flat[2].text.startswith("🥉")
+    assert flat[3].text.startswith("4.")
+
+
+def test_medals_use_registered_custom_emoji_icons():
+    from autoanime.ui.templates import search_result_buttons
+
+    emoji_service.set_mapping(emoji_service.catalogue_mapping())
+    results = [{"title": f"Title {i}"} for i in range(4)]
+    markup = search_result_buttons("tok", results, page=1)
+    flat = [b for r in markup.inline_keyboard for b in r]
+    assert getattr(flat[0], "icon_custom_emoji_id", None)
+    assert flat[0].text == "Title 0"       # icon replaced the medal glyph
+    emoji_service.set_mapping({})
+
+
+# ---------------------------------------------------------------------------
+# poster style previews
+# ---------------------------------------------------------------------------
+def _fake_rendered(w=800, h=1200):
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), (120, 40, 160)).save(buf, "PNG")
+    return type("R", (), {"jpg": buf.getvalue(), "png": buf.getvalue(),
+                          "size": (w, h)})()
+
+
+def test_preview_jpg_downscales_the_poster():
+    from autoanime.handlers.posters import _preview_jpg
+
+    import io
+    from PIL import Image
+
+    jpg = _preview_jpg(_fake_rendered())
+    img = Image.open(io.BytesIO(jpg))
+    assert img.height <= 640
+    assert img.width == int(800 * img.height / 1200) or img.height == 640
+
+
+def test_preview_album_chunks_at_ten_and_falls_back(monkeypatch):
+    from autoanime.handlers.posters import _send_preview_album
+
+    calls: list[int] = []
+    singles = {"n": 0}
+
+    class FakeClient:
+        async def send_media_group(self, chat_id, group):
+            calls.append(len(group))
+            if len(calls) == 1:
+                raise RuntimeError("album rejected")   # force the fallback
+
+        async def send_photo(self, chat_id, photo, caption=None, **kw):
+            singles["n"] += 1
+
+    previews = [{"sid": i, "label": f"S{i}", "jpg": b"x"} for i in range(14)]
+    asyncio.run(_send_preview_album(FakeClient(), 1, previews))
+    assert calls == [10, 4]        # 14 previews -> 10 + 4
+    assert singles["n"] == 10      # first album fell back to singles

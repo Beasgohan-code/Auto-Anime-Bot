@@ -461,8 +461,8 @@ async def seed_catalogue(persist: bool = False, overwrite: bool = False) -> int:
 
     With ``persist=True`` the mappings are also written to the database so
     they survive a restart.  Existing rows win unless ``overwrite`` is set —
-    the same rule the in-memory merge follows, so an explicit ``/setemoji``
-    or ``PREMIUM_EMOJI`` entry is never silently replaced by the catalogue.
+    the same rule the in-memory merge follows, so an explicit override or
+    ``PREMIUM_EMOJI`` entry is never silently replaced by the catalogue.
     The return value is the number of catalogue mappings that are active
     after the call.
     """

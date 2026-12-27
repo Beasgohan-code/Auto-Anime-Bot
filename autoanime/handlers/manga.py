@@ -16,6 +16,7 @@ from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
+from autoanime.ui.thinking import run_thinking
 from autoanime.ui.templates import DIVIDER, pager_rows
 from autoanime.utils.formatting import escape, truncate
 from autoanime.utils.ranges import parse_range
@@ -80,13 +81,9 @@ async def search_and_show(client, message, query: str) -> None:
         )
         return
     chat_id = message.chat.id
-    panel = LivePanel(
-        client, chat_id,
-        cards.simple_card("📚 Searching manhua",
-                          f"Searching <b>{len(sources)}</b> sources for <b>{escape(query)}</b>…"),
-    )
-    await panel.start()
-    results = await manga_service.search_manga(query)
+    panel, results = await run_thinking(
+        client, chat_id, "Searching manhua", query,
+        manga_service.search_manga(query))
     if not results:
         await panel.finish(
             cards.simple_card("❌ No results",

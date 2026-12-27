@@ -214,6 +214,66 @@ async def cb_poster_png(client, cb, token: str) -> None:
     )
 
 
+def _preview_jpg(rendered, max_height: int = 640) -> bytes:
+    """A light preview: the poster downscaled for the album."""
+    import io
+
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(rendered.jpg))
+    if img.height > max_height:
+        img = img.resize((int(img.width * max_height / img.height), max_height),
+                         Image.LANCZOS)
+    out = io.BytesIO()
+    img.convert("RGB").save(out, "JPEG", quality=82, optimize=True)
+    return out.getvalue()
+
+
+async def _render_style_previews(anime, opts_base, panel, chat_id: int) -> list[dict]:
+    """Render every style for the sample anime; returns [{sid, label, jpg}]."""
+    import asyncio
+
+    styles = list(dataset.POSTERS.items())
+    done = {"n": 0}
+    state = {"percent": 0.0}
+
+    async def one(sid, prof):
+        try:
+            r = await dataset.make_poster(sid, anime, dict(opts_base))
+        except Exception as exc:  # noqa: BLE001 — one broken style must not kill the preview
+            log.warning("style %s preview failed: %s", sid, exc)
+            return None
+        done["n"] += 1
+        state["percent"] = 100.0 * done["n"] / len(styles)
+        await panel.update(cards.simple_card(
+            "🎨 Rendering previews",
+            f"Style <b>{done['n']}/{len(styles)}</b> — {escape(prof.label)}"),
+            force=True)
+        return {"sid": sid, "label": prof.label, "jpg": _preview_jpg(r)}
+
+    results = await asyncio.gather(*(one(sid, prof) for sid, prof in styles))
+    return [r for r in results if r]
+
+
+async def _send_preview_album(client, chat_id: int, previews: list[dict]) -> None:
+    """Send the previews as albums (Telegram allows 10 photos per group)."""
+    for chunk_start in range(0, len(previews), 10):
+        group = [
+            InputMediaPhoto(media=p["jpg"], caption=f"🎨 {p['sid']}. {p['label']}")
+            for p in previews[chunk_start:chunk_start + 10]
+        ]
+        try:
+            await client.send_media_group(chat_id, group)
+        except Exception as exc:  # noqa: BLE001 — album rejected: fall back to singles
+            log.debug("preview album failed: %s", exc)
+            for media in group:
+                try:
+                    await client.send_photo(chat_id, media.media,
+                                            caption=media.caption)
+                except Exception:  # noqa: BLE001
+                    continue
+
+
 async def styles_cmd(client, message) -> None:
     if not await gate(client, message):
         return
@@ -236,18 +296,36 @@ async def styles_cmd(client, message) -> None:
         "ts": time.time(),
     }
     prune(POSTER_CACHE)
+
+    # the gallery: every style rendered on the sample anime, sent as albums
+    previews = []
+    try:
+        opts_base = await _opts_for(1, message.from_user.id)
+        previews = await _render_style_previews(anime, opts_base, panel, message.chat.id)
+        if previews:
+            await _send_preview_album(client, message.chat.id, previews)
+    except Exception as exc:  # noqa: BLE001 — the text list below still works
+        log.warning("style previews failed: %s", exc)
+
     rows, current = [], []
     for sid, prof in dataset.POSTERS.items():
-        current.append(btn(f"{sid}. {prof.label}", f"pstyle:{token}:{sid}", style=PRIMARY, raw=True))
+        mark = "✅" if any(p["sid"] == sid for p in previews) else "⚠️"
+        current.append(btn(f"{mark} {sid}. {prof.label}", f"pstyle:{token}:{sid}",
+                           style=PRIMARY, raw=True))
         if len(current) == 4:
             rows.append(current)
             current = []
     if current:
         rows.append(current)
     rows.append([btn("🏠 Home", "home", style=DANGER)])
+    note = ("Previews for the sample anime were sent above — tap a style to "
+            "render *your* anime in it."
+            if previews else
+            "Previews could not be rendered right now — tap a style to render "
+            "the sample anime in it.")
     html = cards.settings_card(
         "🎨 14 poster styles",
         [(str(sid), escape(prof.blurb)) for sid, prof in dataset.POSTERS.items()],
-        note="Tap a style to render the sample anime in it.",
+        note=note,
     )
     await panel.finish(html, kb(*rows))

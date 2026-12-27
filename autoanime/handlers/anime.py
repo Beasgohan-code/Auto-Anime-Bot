@@ -14,6 +14,7 @@ from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
+from autoanime.ui.thinking import run_thinking
 from autoanime.ui.templates import (
     anime_site_buttons, episode_list_buttons, pager_rows, quality_picker_buttons,
     range_quality_buttons, search_result_buttons,
@@ -47,14 +48,11 @@ async def search_and_show(client, message, query: str) -> None:
                         kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
         return
     chat_id = message.chat.id
-    panel = LivePanel(
-        client, chat_id,
-        cards.simple_card("🔍 Searching anime", f"Looking for <b>{escape(query)}</b> across all sources…"),
-    )
-    await panel.start()
 
     site_keys = await anime_search.user_site_keys(message.from_user.id)
-    results = await anime_search.search_anime(query, site_keys=site_keys)
+    panel, results = await run_thinking(
+        client, chat_id, "Searching anime", query,
+        anime_search.search_anime(query, site_keys=site_keys))
     if not results:
         await panel.finish(
             cards.simple_card(

@@ -164,10 +164,15 @@ async def amain() -> None:
     from autoanime.services import anime_search
     from autoanime.services import emoji as emoji_service
     from autoanime.services.vendors import vendor_counts
-    if config.PREMIUM_EMOJI_SEED:
-        seeded = await emoji_service.seed_catalogue(persist=True)
-        log.info("premium emoji catalogue seeded: %d mapping(s)", seeded)
+    # Premium emoji auto-enable: explicit DB rows / PREMIUM_EMOJI win, the
+    # curated catalogue fills every glyph they do not cover.  With
+    # PREMIUM_EMOJI_SEED=true the catalogue is also persisted so it
+    # survives restarts on hosts without the bundled module.
     await emoji_service.load_from_db()
+    seeded = await emoji_service.seed_catalogue(
+        persist=bool(config.PREMIUM_EMOJI_SEED))
+    log.info("premium emoji active: %d mapping(s) (catalogue %d)",
+             len(emoji_service.current_map()), seeded)
     from autoanime.ui import patch as emoji_patch
     if emoji_patch.install():
         log.info("premium emoji: every outbound message goes through the mapping")

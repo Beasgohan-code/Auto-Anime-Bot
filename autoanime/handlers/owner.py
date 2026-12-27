@@ -2,8 +2,9 @@
 
 Everything here is restricted to ``config.OWNER_ID`` — admins that are not
 the owner cannot open it.  The panel is the single place where the owner
-switches the encoding policy, manages the premium (custom) emoji table,
-inspects recent jobs and restarts the service.
+switches the encoding policy, inspects recent jobs and restarts the
+service.  Premium (custom) emoji enable themselves automatically — no
+emoji management commands exist.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ async def _panel_card() -> str:
         ("✅ Jobs done", str(stats.get("done", 0))),
         ("❌ Jobs failed", str(stats.get("failed", 0))),
         ("🧩 Encoding", escape(await encoding_policy.describe())),
-        ("🎭 Premium emoji", escape(emoji_service.summary() or "none")),
+        ("🎭 Premium emoji", escape(_emoji_status())),
         ("🧪 Vendors", escape(vendor_summary(include_adult=True))),
         ("🎞️ Sources", " · ".join(
             f"{KIND_LABELS.get(k, k)} {v}" for k, v in counts.items() if v)),
@@ -71,6 +72,17 @@ async def _panel_card() -> str:
             f"{j.title[:18]} E{j.episode}" for j in recent))))
     return cards.settings_card("👑 Owner panel", pairs,
                                 note="Only you can see this panel.")
+
+
+def _emoji_status() -> str:
+    """One-line premium-emoji status: auto catalogue + explicit overrides."""
+    try:
+        catalogue = emoji_service.catalogue_mapping()
+        active = emoji_service.current_map()
+        overrides = sum(1 for g, v in active.items() if catalogue.get(g) != v)
+        return f"auto ({len(catalogue)} glyphs · {overrides} override(s))"
+    except Exception:  # noqa: BLE001
+        return "catalogue unavailable"
 
 
 async def _anime_site_summary() -> str:
@@ -98,12 +110,11 @@ def _panel_buttons() -> list[list]:
         rows.append([btn(label, f"own:encode:{job.id}", style=SUCCESS, raw=True)])
     rows += [
         [btn("🧩 Encoding mode", "own:encmode", style=PRIMARY, raw=True),
-         btn("🎭 Premium emoji", "own:emoji", style=PRIMARY, raw=True)],
-        [btn("🌐 Anime sites", "own:animesites", style=PRIMARY, raw=True),
-         btn("📊 Stats", "adm:stats", style=PRIMARY, raw=True)],
-        [btn("⚙️ Admin settings", "adm:adminsettings", style=PRIMARY, raw=True),
-         btn("🎬 Engines", "adm:engines", style=PRIMARY, raw=True)],
-        [btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True)],
+         btn("🌐 Anime sites", "own:animesites", style=PRIMARY, raw=True)],
+        [btn("📊 Stats", "adm:stats", style=PRIMARY, raw=True),
+         btn("⚙️ Admin settings", "adm:adminsettings", style=PRIMARY, raw=True)],
+        [btn("🎬 Engines", "adm:engines", style=PRIMARY, raw=True),
+         btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True)],
         [btn("♻️ Restart", "own:restart", style=DANGER, raw=True),
          btn("🏠 Home", "home", style=DANGER, raw=True)],
     ]
@@ -144,12 +155,6 @@ async def cb_owner(client, callback, action: str, key: str = "") -> None:
                         await _panel_card(), _panel_kb())
         return
 
-    if action == "emoji":
-        await edit_card(client, callback.message.chat.id, callback.message.id,
-                        await _emoji_card(), _emoji_kb())
-        await answer_cb(callback)
-        return
-
     if action == "animesites":
         await _render_anime_sites(client, callback, 1)
         await answer_cb(callback)
@@ -158,13 +163,6 @@ async def cb_owner(client, callback, action: str, key: str = "") -> None:
     if action == "animesitetoggle":
         page, _, site_key = key.partition(":")
         await _toggle_anime_site(client, callback, site_key, page)
-        return
-
-    if action == "emoji_del":
-        removed = await emoji_service.remove_emoji(key)
-        await answer_cb(callback, "Removed." if removed else "Not found.", alert=False)
-        await edit_card(client, callback.message.chat.id, callback.message.id,
-                        await _emoji_card(), _emoji_kb())
         return
 
     if action == "encode":
@@ -219,27 +217,6 @@ async def _toggle_anime_site(client, callback, site_key: str, page: str = "1") -
     await answer_cb(callback, note)
 
 
-async def _emoji_card() -> str:
-    mapping = emoji_service.current_map()
-    if not mapping:
-        body = ("No custom emoji registered yet.<br/>"
-                "Add one with <code>/setemoji &lt;glyph&gt; &lt;emoji_id&gt;</code> "
-                "(the numeric id of a custom emoji from your own emoji set).")
-        return cards.simple_card("🎭 Premium emoji", body)
-    rows = [(escape(g), f"<code>{escape(v)}</code>") for g, v in sorted(mapping.items())]
-    return cards.settings_card("🎭 Premium emoji", rows,
-                                note="Remove one with the button below or /delemoji.")
-
-
-def _emoji_kb():
-    mapping = emoji_service.current_map()
-    rows = []
-    for glyph in list(mapping)[:8]:
-        rows.append([btn(f"🗑️ Remove {glyph}", f"own:emoji_del:{glyph}", style=DANGER, raw=True)])
-    rows.append([btn("⬅️ Owner panel", "own:panel", style=PRIMARY, raw=True)])
-    return kb(*rows)
-
-
 async def _encode_recent(client, callback, job_id: str) -> None:
     """Re-run a recent job with encoding switched on."""
     job = manager.recent.get(job_id)
@@ -277,78 +254,7 @@ async def _restart(client=None) -> None:
         sys.exit(1)
 
 
-# -------------------------------------------------------------------- commands
-async def setemoji_cmd(client, message) -> None:
-    """``/setemoji <glyph> <emoji_id>`` — register a custom emoji."""
-    await upsert_user(message)
-    if not is_owner(message.from_user.id):
-        await _deny(client, message)
-        return
-    parts = (message.text or "").split(None, 2)
-    if len(parts) < 3:
-        await send_card(client, message.chat.id, cards.simple_card(
-            "🎭 Premium emoji",
-            "Usage: <code>/setemoji 🔥 5368324170671202286</code><br/>"
-            "The id is the numeric custom-emoji id from your own Telegram emoji set."))
-        return
-    glyph = parts[1].strip()
-    emoji_id = parts[2].strip().split()[0]
-    if not glyph or not emoji_id.isdigit():
-        await send_card(client, message.chat.id, cards.simple_card(
-            "❌ Bad input", "The custom emoji id must be a number."))
-        return
-    await emoji_service.set_emoji(glyph, emoji_id)
-    await send_card(client, message.chat.id, cards.simple_card(
-        "✅ Saved", f"{escape(glyph)} → <code>{escape(emoji_id)}</code>"))
-
-
-async def delemoji_cmd(client, message) -> None:
-    """``/delemoji <glyph>`` — remove a custom emoji."""
-    await upsert_user(message)
-    if not is_owner(message.from_user.id):
-        await _deny(client, message)
-        return
-    parts = (message.text or "").split(None, 1)
-    glyph = parts[1].strip() if len(parts) > 1 else ""
-    if not glyph:
-        await send_card(client, message.chat.id, cards.simple_card(
-            "🎭 Premium emoji", "Usage: <code>/delemoji 🔥</code>"))
-        return
-    removed = await emoji_service.remove_emoji(glyph)
-    await send_card(client, message.chat.id, cards.simple_card(
-        "✅ Removed" if removed else "❌ Not found", escape(glyph)))
-
-
-async def seedemoji_cmd(client, message) -> None:
-    """``/seedemoji`` — load the curated custom-emoji catalogue."""
-    await upsert_user(message)
-    if not is_owner(message.from_user.id):
-        await _deny(client, message)
-        return
-    parts = (message.text or "").split(None, 1)
-    arg = parts[1].strip().lower() if len(parts) > 1 else ""
-    if arg in ("off", "clear", "reset"):
-        cleared = 0
-        for glyph in list(emoji_service.current_map()):
-            if await emoji_service.remove_emoji(glyph):
-                cleared += 1
-        await send_card(client, message.chat.id, cards.simple_card(
-            "🧹 Cleared", f"Removed {cleared} custom emoji mapping(s)."))
-        return
-    persist = arg not in ("temp", "memory")
-    seeded = await emoji_service.seed_catalogue(persist=persist)
-    if not seeded:
-        await send_card(client, message.chat.id, cards.simple_card(
-            "❌ Catalogue unavailable",
-            "The curated emoji catalogue could not be loaded."))
-        return
-    scope = "saved to the database" if persist else "active for this session only"
-    await send_card(client, message.chat.id, cards.simple_card(
-        "✅ Catalogue loaded",
-        f"Activated {seeded} custom emoji mapping(s) — {scope}.<br/>"
-        "Telegram only allows a bot to use a custom emoji when its owner "
-        "has Telegram Premium; otherwise the standard emoji is shown."))
-
+# -+ commands
 
 async def encmode_cmd(client, message) -> None:
     """``/encmode [all|owner|off]`` — show or change the encoding policy."""
@@ -416,6 +322,6 @@ async def vendors_cmd(client, message) -> None:
 
 
 __all__ = [
-    "cb_owner", "delemoji_cmd", "encmode_cmd", "is_owner", "owner_cmd", "seedemoji_cmd", "setemoji_cmd",
+    "cb_owner", "encmode_cmd", "is_owner", "owner_cmd",
     "vendors_cmd",
 ]

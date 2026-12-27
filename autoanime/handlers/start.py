@@ -61,9 +61,6 @@ HELP_COMMANDS = [
     ("brand <text>", "Set the brand text drawn on your posters"),
     ("owner", "Owner control panel (owner)"),
     ("encmode all|owner|off", "Who gets encoded files (owner)"),
-    ("setemoji <glyph> <id>", "Register a premium/custom emoji (owner)"),
-    ("delemoji <glyph>", "Remove a premium/custom emoji (owner)"),
-    ("seedemoji", "Load the curated custom-emoji catalogue (owner)"),
 ]
 
 

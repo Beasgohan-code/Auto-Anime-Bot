@@ -268,14 +268,20 @@ def episode_list_buttons(token: str, idx: int, episodes: list, page: int = 1,
 
 
 def search_result_buttons(token: str, results: list, page: int = 1, per_page: int = 10):
-    """Anime search results. Callback: ap:{token}:{idx}, ±100 jumps."""
+    """Anime search results. Callback: ap:{token}:{idx}, ±100 jumps.
+
+    The top three matches wear their medal (the ranking is relevance-based);
+    the rest carry their plain rank.
+    """
     total_pages = max(1, (len(results) + per_page - 1) // per_page)
     page = max(1, min(page, total_pages))
     start = (page - 1) * per_page
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
     rows = []
     for i, r in enumerate(results[start:start + per_page], start + 1):
         title = r.title if hasattr(r, "title") else r.get("title", "?")
-        rows.append([btn(f"{i}. {title}"[:54], f"ap:{token}:{i - 1}", style=PRIMARY, raw=True)])
+        prefix = f"{medals.get(i, '')} " if i in medals else f"{i}. "
+        rows.append([btn(f"{prefix}{title}"[:56], f"ap:{token}:{i - 1}", style=PRIMARY, raw=True)])
     rows.extend(pager_rows(lambda p: f"as:{token}:{p}", page, total_pages))
     rows.append([btn("🌐 Anime sites", "ansrc:1", style=PRIMARY),
                  btn("🏠 Home", "home", style=DANGER)])

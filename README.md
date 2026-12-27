@@ -596,15 +596,9 @@ keeps the mapping, applies it to every outgoing card and button, and falls
 back to the **standard emoji** whenever the bot is not allowed to use the
 custom emoji set (richgram strips the wrapper on the classic path).
 
-```bash
-/setemoji 🔥 5368324170671202286   # owner only — register a custom emoji
-/delemoji 🔥                       # owner only — remove it
-/seedemoji                         # owner only — load the curated catalogue
-/seedemoji off                    # owner only — drop every mapping again
-```
-
-The table is persisted in SQLite (`premium_emoji`) and can also be seeded
-from the environment:
+There are **no emoji commands** — the catalogue enables itself at startup.
+Saved overrides live in SQLite (`premium_emoji`) and explicit mappings can
+still come from the environment:
 
 ```bash
 PREMIUM_EMOJI='🔥=5368324170671202286;✅=5368324170671202287'
@@ -612,7 +606,7 @@ PREMIUM_EMOJI='{"🔥": "5368324170671202286"}'
 ```
 
 **The curated catalogue.** `autoanime/services/emoji_catalogue.py` holds
-**144 curated mappings** — every standard emoji the bot renders, mapped to
+**147 curated mappings** — every standard emoji the bot renders, mapped to
 the numeric id of a Telegram custom-emoji sticker with the same meaning.
 The ids come from two MIT-licensed community catalogues
 (`abbosahmad/telegram-premium-emojis` and `ismoillooff/Emoj-To-Web`, both
@@ -629,9 +623,10 @@ whole cluster matches and the original glyph is preserved as the fallback.
 
 Telegram only lets a bot use a custom emoji when its **owner has Telegram
 Premium** (Bot API 9.4).  Without it the wrapper is rejected, the card is
-retried with the plain emoji and the message is delivered unchanged — which
-is why the catalogue is opt-in.  Set `PREMIUM_EMOJI_SEED=1` to load it at
-startup, or press the button in the owner panel.
+retried with the plain emoji and the message is delivered unchanged — so
+auto-enabling is always safe.  `PREMIUM_EMOJI_SEED` (default `true`) also
+stores the catalogue in the database on startup; overrides and `PREMIUM_EMOJI`
+always win over the catalogue.
 
 The mapping reaches **every** outbound message, not just the cards: a client
 patch (`autoanime/ui/patch.py`) wraps the raw `send_message` / media-send /
@@ -646,14 +641,27 @@ the emoji twice. When the bot may not use custom emoji (no owner Premium),
 the retry strips the wrappers *and* the button icons, so the card is still
 delivered with plain labels instead of failing.
 
+### 🧠 Live "thinking" search
+
+Every search — anime, manhua, tube — shows an animated **thinking card**
+(braille spinner, rotating status lines, a live elapsed timer) instead of a
+frozen "Searching…" card, then swaps itself for the results. Results are
+relevance-ranked and the top three matches wear 🥇🥈🥉 medal buttons.
+
+### 🎨 Poster style gallery
+
+`/styles` renders **all 14 styles** on the sample anime (`SAMPLE_ANIME_ID`)
+and sends them as photo albums — each preview captioned with its style
+number — then lists the style buttons below (✅ = preview rendered). Tap a
+style to render your own anime in it.
+
 ### 👑 Owner panel
 
 `/Owner` is restricted to `OWNER_ID` (admins do not get in). It shows the
 service status, the queue and job counters, the encoding policy, the
-premium emoji table and the vendor counts, and it carries buttons for the
-encoding mode, the emoji table, the stats, the engines, the log file and a
-restart. Related commands: `/encmode`, `/setemoji`, `/delemoji`, `/seedemoji`,
-`/vendors`.
+premium-emoji state and the vendor counts, and it carries buttons for the
+encoding mode, the anime sites, the stats, the engines, the log file and a
+restart. Related commands: `/encmode`, `/vendors`.
 
 ### 🧩 Encoding is owner-only by default
 
@@ -772,7 +780,7 @@ python scripts/selfcheck.py --poster   # + live AniList load + all 14 poster sty
 | `ANIME_SITES` | — | Comma-separated site keys to search (empty = every enabled site) |
 | `ANIME_SEARCH_DEADLINE` | `12` | Seconds the site fan-out may take before results are returned |
 | `PREMIUM_EMOJI` | — | Seed custom emoji, e.g. `🔥=5368324170671202286` |
-| `PREMIUM_EMOJI_SEED` | `false` | Load the curated 144-entry custom-emoji catalogue at startup |
+| `PREMIUM_EMOJI_SEED` | `true` | Also store the curated 147-entry custom-emoji catalogue in the DB on startup (the catalogue auto-enables regardless) |
 | `FANART_API_KEY`, `TMDB_API_KEY` | — | Optional character art for posters |
 | `SAMPLE_ANIME_ID` | `1535` | AniList id used by `/styles` |
 | `ADMINS` | — | Extra admin ids |
@@ -807,10 +815,8 @@ python scripts/selfcheck.py --poster   # + live AniList load + all 14 poster sty
 | `/ban <id>` · `/unban <id>` | Admin: block / unblock users |
 | `/autodel <secs>` | Admin: auto-delete PM episode cards |
 | `/restart` | Owner: restart the process |
-| `/owner` · `/panel` | Owner: the owner control panel (status, encoding, emoji, vendors, anime sites) |
+| `/owner` · `/panel` | Owner: the owner control panel (status, encoding, premium-emoji state, vendors, anime sites) |
 | `/encmode all\|owner\|off` | Owner: who gets encoded files (default `owner`) |
-| `/setemoji <glyph> <id>` · `/delemoji <glyph>` | Owner: register / remove a premium custom emoji |
-| `/seedemoji` · `/seedemoji off` | Owner: load / clear the curated custom-emoji catalogue |
 | `/vendors` | Owner: every registered source grouped by family |
 
 **BotFather command list:**
@@ -885,7 +891,7 @@ autoanime/
   services/video.py         Video vendors: search, series, episode, yt-dlp
   services/vendors.py       Unified vendor registry (anime / manhua / video / tube)
   services/emoji.py         Premium (custom) Telegram emoji map + application
-  services/emoji_catalogue.py  Curated 144-entry custom-emoji id catalogue
+  services/emoji_catalogue.py  Curated 147-entry custom-emoji id catalogue
   services/encoding_policy.py  Who gets encoded files (owner / all / off)
   services/keepalive.py     Keep-alive server: /, /live, /health, /ready, /selftest
   services/service_log.py   Service start / stop / restart notices

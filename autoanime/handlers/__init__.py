@@ -48,12 +48,9 @@ def _command_map():
         "restart": admin.restart_cmd,
         "cancel": admin.cancel_cmd,
         "engines": admin.engines_cmd,
-        # owner-only panel + premium emoji / encoding policy
+        # owner-only panel + encoding policy (premium emoji auto-enables)
         "owner": owner.owner_cmd,
         "panel": owner.owner_cmd,
-        "setemoji": owner.setemoji_cmd,
-        "delemoji": owner.delemoji_cmd,
-        "seedemoji": owner.seedemoji_cmd,
         "encmode": owner.encmode_cmd,
         "vendors": owner.vendors_cmd,
         # pass 4: channels, favorites, force-sub, poster channels

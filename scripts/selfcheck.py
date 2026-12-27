@@ -472,7 +472,7 @@ async def main() -> int:
                 "fsubdel", "fsubapprove", "addchnl", "mychnls", "removechnl", "brand", "cancel", "engines"]
         missing_cmds = [c for c in need if c not in cmds]
         check("pass 4 commands registered", not missing_cmds, ", ".join(missing_cmds) or "all present")
-        owner_cmds = ["owner", "setemoji", "delemoji", "encmode", "vendors", "video"]
+        owner_cmds = ["owner", "encmode", "vendors", "video"]
         missing_owner = [c for c in owner_cmds if c not in cmds]
         check("manhua-bot commands registered", not missing_owner,
               ", ".join(missing_owner) or "all present")
