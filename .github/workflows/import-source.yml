@@ -1,0 +1,30 @@
+name: Import source branch
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    if: ${{ !contains(github.event.head_commit.message, 'skip-import') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import GOHAN branch tree
+        run: |
+          git fetch --depth=1 https://github.com/Beasgohan-code/GOHAN.git freebuff/3d35081bbe15b32b7427d841
+          git checkout -f FETCH_HEAD -- .
+          git add -A
+          git -c user.name="BuffY" -c user.email="noreply@freebuff.com" commit -m "[skip-import] Import pass 4 tree"
+          git push origin HEAD:main
+      - name: Remove workflow after import
+        run: |
+          git fetch origin main
+          git checkout -B cleanup origin/main
+          git rm -q .github/workflows/import-source.yml
+          git -c user.name="BuffY" -c user.email="noreply@freebuff.com" commit -m "[skip-import] Remove import workflow"
+          git push origin HEAD:main
