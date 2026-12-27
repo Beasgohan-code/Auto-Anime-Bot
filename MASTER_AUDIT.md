@@ -15,7 +15,7 @@ remain skipped.
 | A2 | `_fetchable_url()` lacks destination/redirect validation (SSRF) | **Critical** | ✅ fixed — `anime_sources/urlsafe.py` gate on every fetch + validated manual redirects |
 | A3 | Cancelled worker calls global `terminate_all()` — kills other jobs' processes | **Critical** | ✅ fixed (Phase 1: job-scoped termination) |
 | A4 | `_safe_cleanup()` deletes the work dir while futures may still run | **Critical** | ✅ fixed (Phase 1: defer-and-retry lifecycle) |
-| A5 | `/selftest` + detailed `/health` exposed without auth | Medium | ❌ open — deferred with the skipped Phase 4 |
+| A5 | `/selftest` + detailed `/health` exposed without auth | Medium | ✅ fixed — diagnostics-token gate: redacted summary for anonymous callers, full snapshot with `DIAGNOSTICS_TOKEN` |
 | A6 | `user_site_keys()` / `effective_site_count()` filter at different stages | Medium | ✅ fixed — canonical `resolve_site_selection()` (commit `feat: canonical site selection`) |
 | A7 | Restart recovery / concurrency / cancellation under-tested | Medium | ✅ closed — recovery/concurrency suite over the real DB + manager (`test_recovery_suite.py`, 7) |
 | B1 | Canonical anime identity + duplicate matching | improvement | kept: `normalize_id` + ranking (documented) |
@@ -257,10 +257,16 @@ race; aria2c/ytdlp subprocess engines run their own stacks. Details in
 `SECURITY_AUDIT.md`. Tests: `tests/test_url_safety.py` (27),
 `tests/test_stream_url_guard.py` (5).
 
-## A5 — diagnostics auth (still deferred)
+## A5 — diagnostics auth (fixed)
 
-`/selftest`, `/health`, `/ready` remain unauthenticated; the owner has not
-re-activated this item.
+`/health`, `/ready`, `/selftest` serve a redacted summary to anonymous
+callers (ok/status/uptime/heartbeat — same HTTP status codes, so the
+Render `/health` monitor keeps working); the full snapshot (components,
+resources, app, watchdog, keepalive, boot self-test detail) requires a
+valid `DIAGNOSTICS_TOKEN` (Bearer header or `?token=`, constant-time
+compared). A wrong token is a loud 401. `/live`, `/ping`, `/` stay
+public/minimal. Request logging redacts `token=` values. Tests:
+`tests/test_diagnostics_auth.py` (9).
 
 ## A7 — Recovery regressions (closed)
 

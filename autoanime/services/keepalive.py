@@ -301,6 +301,47 @@ def set_ready(ready: bool = True) -> None:
             _last_heartbeat = time.monotonic()
 
 
+_REDACTED_HEALTH_KEYS = ("ok", "bot", "ready", "status", "version",
+                         "uptime_seconds", "heartbeat_age_seconds",
+                         "heartbeat_timeout_seconds", "checked_at")
+
+
+def _diagnostics_token() -> str:
+    return (os.getenv("DIAGNOSTICS_TOKEN") or "").strip()
+
+
+def _token_state(request) -> str:
+    """``full`` (valid token) | ``anonymous`` (none presented) | ``bad``."""
+    expected = _diagnostics_token()
+    presented = ""
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        presented = auth[7:].strip()
+    query = parse_qs(urlsplit(request.path).query)
+    presented = presented or (query.get("token") or [""])[0].strip()
+    if not presented:
+        return "anonymous"
+    import hmac as _hmac
+    if expected and _hmac.compare_digest(presented, expected):
+        return "full"
+    return "bad"
+
+
+def _redact_query(line: str) -> str:
+    """Strip ``token=`` values from a request line before logging."""
+    import re as _re
+    return _re.sub(r"([?&]token=)[^\s&]+", r"\1[redacted]", line)
+
+
+def _redacted_health(payload: dict[str, Any]) -> dict[str, Any]:
+    return {k: payload.get(k) for k in _REDACTED_HEALTH_KEYS}
+
+
+def _redacted_selftest(payload: dict[str, Any]) -> dict[str, Any]:
+    level, label = _selftest_verdict(payload)
+    return {"ok": bool(payload.get("ok")), "status": label}
+
+
 def _health_snapshot() -> tuple[int, dict[str, Any]]:
     now = time.monotonic()
     with _state_lock:
@@ -392,6 +433,25 @@ class _Handler(BaseHTTPRequestHandler):
             status, payload = 200, _selftest_snapshot()
         else:
             status, payload = _health_snapshot()
+        # diagnostics auth (audit A5): /health /ready /selftest serve a
+        # redacted summary to anonymous callers (same status codes so
+        # uptime monitors keep working); the full snapshot needs a valid
+        # DIAGNOSTICS_TOKEN, a wrong one is a loud 401
+        if path in ("/health", "/ready", "/selftest"):
+            state = _token_state(self)
+            if state == "bad":
+                body = json.dumps({"error": "invalid diagnostics token"},
+                                  separators=(",", ":")).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if include_body:
+                    self.wfile.write(body)
+                return
+            if state == "anonymous":
+                payload = (_redacted_selftest(payload) if path == "/selftest"
+                           else _redacted_health(payload))
         if path == "/":
             if "text/html" in (self.headers.get("Accept") or "").casefold():
                 body, content_type = _landing_html().encode("utf-8"), "text/html; charset=utf-8"
@@ -427,7 +487,8 @@ class _Handler(BaseHTTPRequestHandler):
         self._respond()
 
     def log_message(self, format: str, *args: Any) -> None:
-        log.debug("health HTTP %s - %s", self.address_string(), format % args)
+        line = _redact_query(format % args)
+        log.debug("health HTTP %s - %s", self.address_string(), line)
 
 
 def start_server(host: str | None = None, port: int | None = None) -> _HealthServer:

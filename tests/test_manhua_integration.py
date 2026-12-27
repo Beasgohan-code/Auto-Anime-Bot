@@ -778,9 +778,10 @@ def test_owner_callback_is_registered():
 # ---------------------------------------------------------------------------
 # keep-alive server
 # ---------------------------------------------------------------------------
-def test_keepalive_endpoints():
+def test_keepalive_endpoints(monkeypatch):
     from autoanime.services import keepalive
 
+    monkeypatch.setenv("DIAGNOSTICS_TOKEN", "tok123")
     server = keepalive.start_server(host="127.0.0.1", port=0)
     port = server.server_address[1]
     try:
@@ -797,7 +798,15 @@ def test_keepalive_endpoints():
             health = json.loads(r.read())
         assert health["ok"] is True
         assert health["status"] == "ok"
-        assert "app" in health
+        # diagnostics auth (A5): anonymous /health is the redacted summary
+        assert "app" not in health and "components" not in health
+        # the full snapshot needs the diagnostics token
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/health",
+            headers={"Authorization": "Bearer tok123"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            full = json.loads(r.read())
+        assert "app" in full and "components" in full
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=10) as r:
             assert r.status == 200

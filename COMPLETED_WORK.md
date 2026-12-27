@@ -27,6 +27,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## A5 diagnostics auth phase
+
+- Keepalive `/health` `/ready` `/selftest`: redacted summary for
+  anonymous callers (status codes unchanged — Render monitor safe),
+  full snapshot behind `DIAGNOSTICS_TOKEN`, wrong token → 401, token
+  never logged. Tests: `tests/test_diagnostics_auth.py` (9).
+
 ## Grouped live results table phase (owner-specified UI)
 
 - The thinking card's live board is now the owner's mock made real: a

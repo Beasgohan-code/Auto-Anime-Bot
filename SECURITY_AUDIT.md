@@ -29,9 +29,8 @@ must not be re-introduced without direction:
 
 1. ~~SSRF / URL validation~~ — **implemented** (owner re-activated the
    item); see "Outbound URL / redirect hardening" below.
-2. **Diagnostics endpoints** — `/health`, `/ready`, `/selftest` on the
-   keepalive server remain unauthenticated (audit item A5); `/live`
-   is intentionally public/minimal.
+2. ~~Diagnostics endpoints~~ — **fixed** (owner re-activated via the
+   "full audit and fix" direction); see "Diagnostics auth" below.
 
 ## Error reporting loop safety (Phase 2 era, verified)
 
@@ -75,6 +74,14 @@ must not be re-introduced without direction:
 - Tests: `tests/test_url_safety.py` (27) + `tests/test_stream_url_guard.py`
   (5). Download-mechanics tests stub the gate to use their loopback
   fixtures (`tests/test_engines.py`, `tests/test_download_fixes.py`).
+
+## Diagnostics auth (A5 — implemented)
+
+`DIAGNOSTICS_TOKEN` gates the detailed keepalive endpoints: anonymous
+callers get a redacted summary with unchanged status codes (uptime
+monitors unaffected), valid tokens get the full snapshot, wrong tokens
+get 401. Token comparison is constant-time; request logs redact
+`token=`. Tests: `tests/test_diagnostics_auth.py` (9).
 
 ## Test coverage (security-relevant)
 
