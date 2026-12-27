@@ -213,6 +213,27 @@ still render via richgram's native rich message with the classic-HTML
 fallback in `send_card`/`edit_card` untouched. Tests:
 `tests/test_ui_cards.py` (10).
 
+## Phase 6 — Command + callback audit (implemented)
+
+The complete matrix lives in **`COMMAND_AUDIT.md`** (every command, alias,
+handler, permission, callback, state and result — verified against the
+source). Key fixes:
+
+- **`/cancel` is now connected to the job manager** (the audit's named
+  issue): it clears pending input and stops broadcasts as before, AND
+  cancels the caller's active + queued download jobs; `/cancel <job_id>`
+  targets one job (own job for users, any job for admins/owner — checked
+  inside the handler); the progress card carries a ⏹ Cancel job button
+  (`jcancel:{job_id}`) with ownership enforced in the callback; help text
+  updated; the meaning change is documented here and tested.
+- `JobManager.jobs_for_user(user_id)` / `get_job(job_id)` —
+  ownership-scoped job lookups backing the new cancel surface.
+- Regression tests prove: every registered command maps to a callable
+  handler in the handlers package (54 commands incl. aliases), every
+  button head has a router branch, `adm:*`/`own:*` enforce permissions
+  server-side against a non-privileged user, unknown/expired callbacks
+  answer politely. Tests: `tests/test_command_audit.py` (14).
+
 ## A2 / A5 — skipped phase (owner direction)
 
 `_fetchable_url()` still validates scheme+netloc only, and `/selftest`,

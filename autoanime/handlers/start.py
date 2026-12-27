@@ -51,7 +51,7 @@ HELP_COMMANDS = [
     ("about", "About this bot"),
     ("engines", "Download engine health and fallback stats (admin)"),
     ("favorites", "Your saved anime (❤ on any episode list)"),
-    ("cancel", "Cancel the current prompt or broadcast"),
+    ("cancel", "Cancel pending input, broadcast and your running jobs"),
     ("setmap <channel> <anime>", "Send an anime's episodes to its own channel (admin)"),
     ("maplist / unmap", "List or remove mapped channels (admin)"),
     ("makechannel <anime>", "Create an anime channel with the user session (admin)"),

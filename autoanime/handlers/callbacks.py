@@ -8,7 +8,7 @@ from autoanime import db as db_module
 from autoanime.handlers import admin, anime, channels, manga, ongoing, owner, posters, start, tube, video
 from autoanime.handlers.common import gate_callback
 from autoanime.handlers.state import PENDING
-from autoanime.services.jobs import send_stored_quality
+from autoanime.services.jobs import manager, send_stored_quality
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, DANGER
 from autoanime.ui.send import answer_cb, edit_card
@@ -74,6 +74,28 @@ async def _get_file(client, cb, data: str) -> None:
         await answer_cb(cb, msg, alert=True)
 
 
+async def _cancel_job_cb(client, cb, job_id: str) -> None:
+    """Cancel ONE job from its progress card — ownership enforced here."""
+    user_id = cb.from_user.id
+    job = manager.get_job(job_id)
+    if job is None:
+        await answer_cb(cb, "No running or queued job with that id — it already finished.")
+        return
+    is_admin_user = False
+    try:
+        from autoanime.handlers.common import is_admin
+        is_admin_user = await is_admin(user_id)
+    except Exception:  # noqa: BLE001
+        is_admin_user = False
+    if job.user_id != user_id and not is_admin_user:
+        await answer_cb(cb, "That is not your job.", alert=True)
+        return
+    if await manager.cancel_job(job_id):
+        await answer_cb(cb, "⏹️ Cancelling this job…")
+    else:
+        await answer_cb(cb, "This job already finished.", alert=True)
+
+
 async def callback_router(client, callback) -> None:
     data = callback.data or ""
     if not data:
@@ -92,6 +114,12 @@ async def callback_router(client, callback) -> None:
             if not await gate_callback(client, callback):
                 return
             await start.help_callback(client, callback)
+            return
+        if data.startswith("jcancel:"):
+            job_id = data.split(":", 1)[1]
+            if not await gate_callback(client, callback):
+                return
+            await _cancel_job_cb(client, callback, job_id)
             return
         if data == "fsub:check":
             await _fsub_check(client, callback)

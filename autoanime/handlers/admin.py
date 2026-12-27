@@ -420,15 +420,55 @@ async def finish_broadcast(client, message, text: str) -> None:
 
 
 async def cancel_cmd(client, message) -> None:
-    """Cancel a pending prompt or a running broadcast."""
+    """Cancel a pending prompt, a running broadcast, and the user's jobs.
+
+    ``/cancel`` clears pending input, flags a running broadcast to stop,
+    and cancels ALL of the caller's active + queued download jobs.
+    Admins may target a specific job of any user with ``/cancel <job_id>``;
+    non-admins may target one of their own jobs the same way.
+    """
     if not await gate(client, message):
         return
     uid = message.from_user.id
     PENDING.pop(uid, None)
     _BROADCAST_STOP.add(uid)
-    await send_card(client, message.chat.id, cards.simple_card(
-        "⏹️ Cancelled", "Pending input cleared. A running broadcast stops after the current user."),
-        reply_to=message.id)
+
+    from autoanime.services.jobs import manager
+
+    arg = (message.text or "").split(None, 1)
+    target = arg[1].strip() if len(arg) > 1 else ""
+    cancelled = 0
+    if target:
+        job = manager.get_job(target)
+        if job is None:
+            await send_card(client, message.chat.id, cards.simple_card(
+                "⚠️ Nothing to cancel",
+                "No running or queued job with that id — it already finished."),
+                reply_to=message.id)
+            return
+        if job.user_id != uid and uid != config.OWNER_ID and not await is_admin(uid):
+            await send_card(client, message.chat.id, cards.simple_card(
+                "🚫 Not your job", "You can only cancel your own downloads."),
+                reply_to=message.id)
+            return
+        if await manager.cancel_job(target):
+            cancelled = 1
+    else:
+        for job in manager.jobs_for_user(uid):
+            if await manager.cancel_job(job.id):
+                cancelled += 1
+
+    if cancelled:
+        plural = "job" if cancelled == 1 else "jobs"
+        body = (f"Pending input cleared. Cancelled <b>{cancelled}</b> {plural} — "
+                "their downloads stop and other jobs were not affected.")
+        title = "⏹️ Cancelled"
+    else:
+        title = "⏹️ Cancelled"
+        body = ("Pending input cleared. A running broadcast stops after the "
+                "current user. You have no active downloads.")
+    await send_card(client, message.chat.id, cards.simple_card(title, body),
+                    reply_to=message.id)
 
 
 async def addadmin_cmd(client, message) -> None:

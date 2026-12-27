@@ -488,6 +488,26 @@ class JobManager:
         return {"label": prof.label, "key": prof.key, "ok": True,
                 "size": e.get("size") or 0, "via": via}
 
+    def get_job(self, job_id: str):
+        """One job by id — active or still queued — or None."""
+        job = self.active.get(job_id)
+        if job is not None:
+            return job
+        for item in self._queued_items():
+            if isinstance(item, Job) and item.id == job_id:
+                return item
+        return None
+
+    def jobs_for_user(self, user_id: int) -> list:
+        """This user's active + queued jobs (ownership-scoped)."""
+        mine = [j for j in list(self.active.values()) if j.user_id == user_id]
+        seen = {j.id for j in mine}
+        for item in self._queued_items():
+            if isinstance(item, Job) and item.user_id == user_id and item.id not in seen:
+                mine.append(item)
+                seen.add(item.id)
+        return mine
+
     def _queued_items(self) -> list:
         """Snapshot of jobs still waiting in the queue (best effort)."""
         try:
@@ -647,6 +667,12 @@ class JobManager:
             pass
 
     # ------------------------------------------------------------------ render
+    @staticmethod
+    def _progress_kb(job: Job):
+        """The progress card's button row: cancel THIS job (ownership is
+        enforced in the callback)."""
+        return kb([btn("⏹ Cancel job", f"jcancel:{job.id}", style=DANGER, raw=True)])
+
     @staticmethod
     def _progress_html(job: Job, stage: str, percent: float, rows: list[tuple[str, str]],
                        note: str | None = None, *, elapsed: float | None = None) -> str:
@@ -1285,6 +1311,7 @@ class JobManager:
             panel = LivePanel(
                 self.client, job.chat_id,
                 self._progress_html(job, "Queued", 0.0, [("📥 Status", "Waiting for a worker…")]),
+                reply_markup=self._progress_kb(job),
             )
             await panel.start()
 
@@ -1340,6 +1367,7 @@ class JobManager:
                 title=title, episode=chapter_title, stage="Downloading pages",
                 percent=0.0, rows=[("📚 Source", manga_service.source_name(src_id))],
             ),
+            reply_markup=self._progress_kb(job),
         )
         await panel.start()
         try:
