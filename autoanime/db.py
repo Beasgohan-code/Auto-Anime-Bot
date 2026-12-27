@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -82,7 +83,14 @@ CREATE TABLE IF NOT EXISTS job_queue (
     updated_at TEXT,
     attempts INTEGER DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_job_queue_status ON job_queue(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_files_chat_id ON files(chat_id);
+CREATE INDEX IF NOT EXISTS idx_user_settings_user ON user_settings(user_id);
+CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id);
+CREATE INDEX IF NOT EXISTS idx_mapped_anime_chat ON mapped_anime(chat_id);
 """
+
+SCHEMA_VERSION = 1  # bumped with every backward-compatible schema migration
 
 
 def _now() -> str:
@@ -96,27 +104,59 @@ class Database:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------- internals
+    _RETRY_DELAYS = (0.05, 0.15, 0.4)   # seconds; for transient SQLITE_BUSY
+
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
+        # WAL + synchronous=NORMAL is the recommended durable/fast pairing;
+        # busy_timeout makes contention wait instead of failing instantly.
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
     def _run(self, fn, *args):
+        """Run one DB operation off the event loop.
+
+        In-process access is serialized by ``_write_lock`` (the app is a
+        single asyncio process) and transient ``database is locked`` /
+        ``busy`` errors are retried with a short backoff before surfacing
+        — cross-process contention is covered by ``busy_timeout``.
+        """
+
         def work():
-            conn = self._connect()
-            try:
-                with conn:
-                    return fn(conn, *args)
-            finally:
-                conn.close()
+            attempt = 0
+            while True:
+                conn = self._connect()
+                try:
+                    with self._write_lock:
+                        with conn:
+                            return fn(conn, *args)
+                except sqlite3.OperationalError as exc:
+                    msg = str(exc).lower()
+                    if ("locked" in msg or "busy" in msg) and attempt < len(self._RETRY_DELAYS):
+                        time.sleep(self._RETRY_DELAYS[attempt])
+                        attempt += 1
+                        continue
+                    raise
+                finally:
+                    conn.close()
+
         return asyncio.to_thread(work)
 
     # ---------------------------------------------------------------- setup
     async def init(self) -> None:
         def work(conn):
             conn.executescript(_SCHEMA)
+            conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
         await self._run(work)
+
+    async def schema_version(self) -> int:
+        def work(conn):
+            return int(conn.execute("PRAGMA user_version").fetchone()[0])
+        return await self._run(work)
 
     # ---------------------------------------------------------------- users
     async def add_user(self, user_id: int, username: str | None = None,
@@ -624,6 +664,45 @@ class Database:
             ).fetchone()
             return int(row[0]) if row else 0
         return await self._run(work)
+
+    async def get_job_status(self, job_id: str) -> str | None:
+        def work(conn):
+            row = conn.execute("SELECT status FROM job_queue WHERE id = ?",
+                               (str(job_id),)).fetchone()
+            return row[0] if row else None
+        return await self._run(work)
+
+    async def claim_queued_job(self, job_id: str) -> str | None:
+        """Atomically claim a queued job (queued → running).
+
+        Returns the payload when the claim succeeded, None when the job
+        was already claimed, finished or cancelled — the compare-and-set
+        happens inside the UPDATE, so two workers can never both claim it.
+        """
+        def work(conn):
+            cur = conn.execute(
+                "UPDATE job_queue SET status = 'running', updated_at = ? "
+                "WHERE id = ? AND status = 'queued'",
+                (_now(), str(job_id)),
+            )
+            if cur.rowcount != 1:
+                return None
+            row = conn.execute("SELECT payload FROM job_queue WHERE id = ?",
+                               (str(job_id),)).fetchone()
+            return row[0] if row else None
+        return await self._run(work)
+
+    async def backup_to(self, target: str | Path) -> None:
+        """Online backup via SQLite's backup API — safe while in use."""
+        def work():
+            src = sqlite3.connect(self.path, timeout=30)
+            dst = sqlite3.connect(str(target))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+        await asyncio.to_thread(work)
 
     async def reset_stale_jobs(self) -> int:
         """Mark jobs that were running when the process died as ``queued``.

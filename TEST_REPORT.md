@@ -42,7 +42,8 @@ possible) and are never claimed.
 ## Test count history on this branch
 
 `204` (baseline `a95ec76`) → `231` (Phase 1) → `265` (Phase 2) → `282`
-(Phase 3) → `292` (Phase 5) → `306` (Phase 6) → **306** at HEAD.
+(Phase 3) → `292` (Phase 5) → `306` (Phase 6) → `368` (+/cancel DB,
+smoke suite, home-card fix) → **380** (database hardening) at HEAD.
 
 ## Honest limitations
 

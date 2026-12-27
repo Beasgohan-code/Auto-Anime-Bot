@@ -27,6 +27,18 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Database architecture phase
+
+- SQLite hardened (audit + decision in `DATABASE_AUDIT.md`): pragmas
+  (synchronous=NORMAL, busy_timeout, foreign_keys), retry-with-backoff on
+  transient lock errors, real in-process write serialization, 5 secondary
+  indexes, `PRAGMA user_version` schema versioning, atomic queue claim
+  (`claim_queued_job`), `get_job_status`, online `backup_to` API.
+- PostgreSQL evaluated and **deferred** with a documented verified
+  migration path (`DATABASE_MIGRATION.md`); MongoDB rejected (relational
+  model). Decision rationale uses the actual deployment requirements.
+- Tests: `tests/test_db_hardening.py` (12).
+
 ## Post-audit fixes
 
 - **Durable cancellation** (user-reported restart regression): a cancelled
