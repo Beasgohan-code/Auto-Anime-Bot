@@ -27,6 +27,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Search rate-limiting phase
+
+- Per-user sliding-window limiter (`ratelimit.py`) gates both search
+  fan-outs before any provider work; `SEARCH_RATE_LIMIT` env (default
+  8/min, 0 off); friendly retry-after card. Tests:
+  `tests/test_rate_limit.py` (8).
+
 ## Secret-scrubbing phase
 
 - `errorlog._scrub()` redacts bot tokens / KEY=value secrets / long

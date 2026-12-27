@@ -71,6 +71,14 @@ async def search_and_show(client, message, query: str) -> None:
     if not await gate(client, message):
         return
     query = (query or "").strip()
+    from autoanime.services import ratelimit
+    ok, retry = ratelimit.allow(f"search:{getattr(message.from_user, 'id', 0)}")
+    if not ok:
+        await send_card(client, message.chat.id,
+                        cards.simple_card("⏳ Slow down",
+                                          f"Too many searches — try again in <b>{max(1, int(retry))}s</b>."),
+                        kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
+        return
     sources = manga_service.list_manga_sources()
     if not query:
         await send_card(

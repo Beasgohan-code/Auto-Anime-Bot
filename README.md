@@ -794,6 +794,7 @@ python scripts/selfcheck.py --poster   # + live AniList load + all 14 poster sty
 | `ANIME_SITES` | — | Comma-separated site keys to search (empty = every enabled site) |
 | `ANIME_SEARCH_DEADLINE` | `12` | Seconds the site fan-out may take before results are returned |
 | `DIAGNOSTICS_TOKEN` | — | Token for full keepalive diagnostics (`/health`, `/ready`, `/selftest`); unset = public redacted summary |
+| `SEARCH_RATE_LIMIT` | `8` | Per-user searches per minute (0 disables) |
 | `ANIME_SEARCH_CACHE_TTL` | `300` | Seconds search results stay cached per provider (0 disables) |
 | `ANIME_SEARCH_CACHE_MAX` | `256` | Max cached (provider, query) entries (LRU-evicted) |
 | `PREMIUM_EMOJI` | — | Seed custom emoji, e.g. `🔥=5368324170671202286` |

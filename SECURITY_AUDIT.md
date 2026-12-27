@@ -93,6 +93,16 @@ API_KEY, AUTH_TOKEN), and 40+ char base64-ish runs (session strings).
 Normal text, URLs and short ids pass through untouched. Tests:
 `tests/test_secret_scrub.py` (7).
 
+## Per-user search rate limiting (implemented)
+
+`autoanime/services/ratelimit.py` — sliding-window limiter (per key,
+default 8 searches/min/user via `SEARCH_RATE_LIMIT`, 0 disables).
+Denied attempts never consume or extend the window (no lock-out
+escalation); the over-limit card shows the retry-after seconds. Wired
+into both search fan-out entry points (`anime` and `manga`
+`search_and_show`) BEFORE any provider work. Tests:
+`tests/test_rate_limit.py` (8).
+
 ## Test coverage (security-relevant)
 
 - `tests/test_command_audit.py` — server-side admin/owner enforcement,
