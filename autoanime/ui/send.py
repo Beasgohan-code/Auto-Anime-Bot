@@ -28,6 +28,24 @@ def _premium(html: str) -> str:
         return html
 
 
+def _classic(html: str) -> str:
+    """Undo the custom-emoji wrapping, keeping the standard emoji.
+
+    Telegram refuses a custom emoji the bot is not allowed to use, so the
+    message has to be retried without the wrapper before the card can be
+    delivered at all.
+    """
+    try:
+        from autoanime.services.emoji import strip as _strip
+    except Exception:  # noqa: BLE001
+        return html
+    try:
+        return _strip(html)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("premium emoji strip failed: %s", exc)
+        return html
+
+
 async def send_card(client, chat_id: int, html: str, reply_markup=None,
                     *, reply_to: int | None = None):
     """Send a rich (or classic HTML fallback) message. Never raises."""
@@ -40,6 +58,16 @@ async def send_card(client, chat_id: int, html: str, reply_markup=None,
         )
     except Exception as exc:  # noqa: BLE001
         log.warning("send_card failed on %s: %s", chat_id, exc)
+        # A custom emoji the bot may not use is the most common reason for
+        # a rejected card — retry once with the plain emoji.
+        try:
+            return await rich_send(
+                client, chat_id, _classic(html),
+                reply_markup=reply_markup,
+                reply_to_message_id=reply_to,
+            )
+        except Exception as exc2:  # noqa: BLE001
+            log.warning("send_card fallback failed on %s: %s", chat_id, exc2)
         try:
             return await client.send_message(chat_id, "⚠️ Could not render this card.", reply_markup=reply_markup)
         except Exception:
@@ -54,6 +82,11 @@ async def edit_card(client, chat_id: int, message_id: int, html: str, reply_mark
                         html_text=html, reply_markup=reply_markup)
     except Exception as exc:  # noqa: BLE001
         log.debug("edit_card failed: %s", exc)
+        try:
+            await rich_edit(client, chat_id=chat_id, message_id=message_id,
+                            html_text=_classic(html), reply_markup=reply_markup)
+        except Exception as exc2:  # noqa: BLE001
+            log.debug("edit_card fallback failed: %s", exc2)
 
 
 async def answer_cb(callback, text: str | None = None, alert: bool = False) -> None:

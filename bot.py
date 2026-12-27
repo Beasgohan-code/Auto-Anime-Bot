@@ -59,8 +59,16 @@ def _start_health_server(port: int) -> None:
 async def _heartbeat_loop() -> None:
     """Keep the keep-alive server's heartbeat fresh while the bot runs."""
     from autoanime.services.keepalive import beat
+    ticks = 0
     while True:
         beat()
+        ticks += 1
+        if ticks % 15 == 0:      # every ~5 minutes
+            try:
+                from autoanime.services import anime_search
+                await anime_search.save_health()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("arena health save failed: %s", exc)
         await asyncio.sleep(20)
 
 
@@ -153,12 +161,23 @@ async def amain() -> None:
     scheduler.start()
 
     from autoanime.services import keepalive
+    from autoanime.services import anime_search
     from autoanime.services import emoji as emoji_service
     from autoanime.services.vendors import vendor_counts
+    if config.PREMIUM_EMOJI_SEED:
+        seeded = await emoji_service.seed_catalogue(persist=True)
+        log.info("premium emoji catalogue seeded: %d mapping(s)", seeded)
     await emoji_service.load_from_db()
+    from autoanime.ui import patch as emoji_patch
+    if emoji_patch.install():
+        log.info("premium emoji: every outbound message goes through the mapping")
+    restored = await anime_search.load_health()
+    if restored:
+        log.info("arena site health restored: %d site(s)", restored)
     keepalive.set_ready(True)
     keepalive.set_selftest({
         "sites_loaded": vendor_counts().get("manhua", 0),
+        "anime_sites": vendor_counts().get("anime_site", 0),
         "engines_loaded": sum(vendor_counts().values()),
         "db_ready": True,
         "bot_username": getattr(me, "username", "") or "",

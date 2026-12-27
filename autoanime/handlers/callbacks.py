@@ -117,6 +117,11 @@ async def callback_router(client, callback) -> None:
                 return
             await manga.sources_callback(client, callback)
             return
+        if data == "animesources":
+            if not await gate_callback(client, callback):
+                return
+            await anime.sources_callback(client, callback)
+            return
 
         # everything below needs a valid, subscribed user
         if not await gate_callback(client, callback):
@@ -126,6 +131,14 @@ async def callback_router(client, callback) -> None:
 
         if head == "as" and len(parts) >= 3:
             await anime.cb_search_page(client, callback, parts[1], parts[2])
+        elif head == "ansrc" and len(parts) >= 2:
+            await anime.cb_site_page(client, callback, parts[1])
+        elif head == "ansrt" and len(parts) >= 3:
+            await anime.cb_site_toggle(client, callback, parts[1], ":".join(parts[2:]))
+        elif head == "ansra":
+            await anime.cb_site_all(client, callback)
+        elif head == "ansrx":
+            await anime.cb_site_clear(client, callback)
         elif head == "ap" and len(parts) >= 3:
             await anime.cb_pick(client, callback, parts[1], parts[2])
         elif head == "ae" and len(parts) >= 3:
@@ -217,7 +230,7 @@ async def callback_router(client, callback) -> None:
             await admin.cb_admin(client, callback, action, key)
         elif head == "own":
             action = parts[1] if len(parts) > 1 else ""
-            key = parts[2] if len(parts) > 2 else ""
+            key = ":".join(parts[2:]) if len(parts) > 2 else ""
             await owner.cb_owner(client, callback, action, key)
         else:
             await answer_cb(callback, "This button is not active anymore.", alert=False)

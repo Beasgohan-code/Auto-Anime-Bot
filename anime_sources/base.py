@@ -292,6 +292,9 @@ def get_provider(provider_id: str) -> BaseProvider:
     if provider_id == "hianime":
         from anime_sources.hianime import HianimeSource
         return HianimeSource()
+    if provider_id == "arena":
+        from anime_sources.arena import ArenaSource
+        return ArenaSource()
     if provider_id == "allanime":
         from anime_sources.allanime import AllAnimeSource
         return AllAnimeSource()
@@ -333,7 +336,7 @@ def get_provider(provider_id: str) -> BaseProvider:
 
 # Sources available in the /manage source cycle (order matters).
 # Legacy sources ("animetsu", "aniwatch") are handled by the original scrapers.
-SOURCE_CYCLE = ["hianime", "anikoto", "animesalt", "allanime", "animegg", "aniwave", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch"]
+SOURCE_CYCLE = ["arena", "hianime", "anikoto", "animesalt", "allanime", "animegg", "aniwave", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch"]
 
 SOURCE_NAMES = {
     "zangetsu": "🌀 Zangetsu",
@@ -352,6 +355,7 @@ SOURCE_NAMES = {
     "animegg": "🥚 AnimeGG",
     "consumet": "🛰️ Consumet",
     "aniwatchapi": "🛰️ Aniwatch API",
+    "arena": "🌐 Anime Sites",
 }
 
 
@@ -367,7 +371,7 @@ def is_provider_url(url: str) -> bool:
     return (
         u.startswith(("allanime://", "animepahe://", "consumet://", "aniwatchapi://", "zangetsu://",
                       "aniwave://", "animegg://", "aniworld://", "animeworldind://",
-                      "anikoto://", "animesalt://"))
+                      "anikoto://", "animesalt://", "arena://"))
         or "hianime" in u
         or "aniwatchtv" in u
         or "zangetsu" in u
@@ -380,11 +384,17 @@ def is_provider_url(url: str) -> bool:
 def next_episode_url(url: str):
     """Best-effort URL of the NEXT episode for continue-watching.
 
-    Works for episode-numbered URL schemes (hianime, allanime, gogo).
+    Works for episode-numbered URL schemes (hianime, allanime, gogo, arena).
     Returns None for session-based schemes (animepahe) or unparseable URLs.
     """
     if not url:
         return None
+    m = re.match(r"arena://([^/]+)/([0-9.]+)/(.+)$", url)
+    if m:
+        try:
+            return f"arena://{m.group(1)}/{int(float(m.group(2))) + 1}/{m.group(3)}"
+        except ValueError:
+            return None
     m = re.match(r"allanime://([^/]+)/([0-9.]+)$", url)
     if m:
         try:
@@ -409,6 +419,8 @@ def next_episode_url(url: str):
 
 def provider_id_for_url(url: str) -> str:
     u = (url or "").lower()
+    if u.startswith("arena://"):
+        return "arena"
     if u.startswith("anikoto://"):
         return "anikoto"
     if u.startswith("animesalt://"):

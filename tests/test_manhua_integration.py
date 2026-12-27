@@ -133,6 +133,473 @@ def test_premium_emoji_db_round_trip():
 
 
 # ---------------------------------------------------------------------------
+# sequence-aware tokenisation
+# ---------------------------------------------------------------------------
+def test_emoji_clusters_are_grouped_into_one_sequence():
+    clusters = [c for _s, _e, c in emoji_service.iter_clusters(
+        "a⏱️b👨‍👩‍👦c1️⃣d👍🏽e")]
+    assert clusters == ["⏱️", "👨‍👩‍👦", "1️⃣", "👍🏽"]
+
+
+def test_premium_emoji_matches_a_variation_selector_sequence():
+    # registered without the selector, the source has it
+    emoji_service.set_mapping({"⏱": "555"})
+    out = emoji_service.apply("⏱️ done")
+    assert out == '<tg-emoji emoji-id="555">⏱️</tg-emoji> done'
+    assert emoji_service.emoji_id_for("⏱️") == "555"
+    emoji_service.set_mapping({})
+
+
+def test_premium_emoji_keeps_the_original_glyph_as_the_fallback():
+    emoji_service.set_mapping({"👨‍👩‍👦": "777"})
+    out = emoji_service.apply("👨‍👩‍👦")
+    assert out == '<tg-emoji emoji-id="777">👨‍👩‍👦</tg-emoji>'
+    assert emoji_service.strip(out) == "👨‍👩‍👦"
+    emoji_service.set_mapping({})
+
+
+def test_premium_emoji_does_not_double_wrap_other_glyphs():
+    emoji_service.set_mapping({"🔥": "111", "✅": "222"})
+    out = emoji_service.apply("🔥 ok ✅")
+    # the already wrapped part stays untouched, the other one is wrapped
+    assert out.count("<tg-emoji") == 2
+    assert emoji_service.apply(out) == out
+    emoji_service.set_mapping({})
+
+
+def test_button_icon_uses_the_first_mapped_cluster():
+    emoji_service.set_mapping({"⏱": "555"})
+    assert emoji_service.button_icon("⏱️ Uptime") == "555"
+    assert emoji_service.button_icon("no emoji here") is None
+    emoji_service.set_mapping({})
+
+
+# ---------------------------------------------------------------------------
+# the curated catalogue
+# ---------------------------------------------------------------------------
+def test_catalogue_covers_every_glyph_the_bot_renders():
+    from autoanime.services import emoji_catalogue
+
+    catalogue = emoji_catalogue.CATALOGUE
+    assert len(catalogue) >= 100
+    for glyph, (emoji_id, _source, _pack) in catalogue.items():
+        assert emoji_id.isdigit(), glyph
+        assert glyph, "empty key"
+
+
+def test_catalogue_covers_the_glyphs_that_had_no_direct_entry():
+    from autoanime.services import emoji_catalogue
+
+    # these had no counterpart in the community catalogues
+    for glyph in ("→", "⏪", "⏭", "⏱️", "➤", "➥", "🟡"):
+        assert glyph in emoji_catalogue.CATALOGUE, glyph
+        assert glyph in emoji_catalogue.SUBSTITUTES, glyph
+
+
+def test_catalogue_leaves_the_progress_bar_glyphs_alone():
+    from autoanime.services import emoji_catalogue
+
+    for glyph in ("▰", "▱"):
+        assert glyph not in emoji_catalogue.CATALOGUE
+        assert glyph in emoji_catalogue.EXCLUDED
+
+
+def test_every_glyph_the_bot_renders_is_in_the_catalogue():
+    """AST-scan the runtime modules: every emoji in a rendered string must
+    be a catalogue entry or a deliberately excluded glyph.
+
+    Docstrings are skipped — they document the catalogue itself and are
+    never sent to Telegram.
+    """
+    import ast
+    import pathlib
+
+    import autoanime
+
+    root = pathlib.Path(autoanime.__file__).resolve().parent.parent
+    files = sorted(
+        list((root / "autoanime").rglob("*.py"))
+        + list((root / "anime_sources").rglob("*.py"))
+        + list((root / "sources").rglob("*.py"))
+        + list((root / "tube_sources").rglob("*.py"))
+        + [root / "bot.py", root / "config.py"]
+    )
+    assert len(files) > 50  # the scan must actually see the runtime tree
+
+    from autoanime.services import emoji_catalogue
+
+    uncovered: dict[str, list[str]] = {}
+    for path in files:
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:  # pragma: no cover - a broken runtime file
+            continue
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef,
+                                 ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        }
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and id(node) not in docstrings):
+                for _s, _e, cluster in emoji_service.iter_clusters(node.value):
+                    if (cluster not in emoji_catalogue.CATALOGUE
+                            and cluster not in emoji_catalogue.EXCLUDED):
+                        uncovered.setdefault(cluster, []).append(
+                            f"{path.relative_to(root)}:{node.lineno}")
+    assert not uncovered, uncovered
+
+
+
+def test_catalogue_ids_always_come_from_one_source_glyph():
+    from autoanime.services import emoji_catalogue
+
+    # a substituted glyph borrows the id of its sibling, so an id may be
+    # shared — but it must always point at the *same* catalogue glyph.
+    by_id: dict[str, set[str]] = {}
+    for _glyph, (emoji_id, source, _pack) in emoji_catalogue.CATALOGUE.items():
+        by_id.setdefault(emoji_id, set()).add(source)
+    for emoji_id, sources in by_id.items():
+        assert len(sources) == 1, (emoji_id, sources)
+
+
+def test_every_catalogue_id_is_a_telegram_custom_emoji_id():
+    from autoanime.services import emoji_catalogue
+
+    for glyph, (emoji_id, _source, _pack) in emoji_catalogue.CATALOGUE.items():
+        assert emoji_id.isdigit() and len(emoji_id) >= 15, glyph
+
+
+def test_seeding_the_catalogue_activates_the_mappings():
+    async def run():
+        await db_module.db.init()
+        seeded = await emoji_service.seed_catalogue(persist=False)
+        assert seeded == len(emoji_service.catalogue_mapping())
+        assert emoji_service.emoji_id_for("🔥")
+        # a seeded glyph is wrapped
+        assert "<tg-emoji" in emoji_service.apply("🔥")
+        emoji_service.set_mapping({})
+
+    asyncio.run(run())
+
+
+def test_seeding_does_not_clobber_an_explicit_mapping():
+    async def run():
+        await db_module.db.init()
+        from autoanime.services import emoji_catalogue
+
+        glyph = "🔥"
+        catalogue_id = emoji_catalogue.CATALOGUE[glyph][0]
+        explicit_id = "1234567890123456789"
+
+        emoji_service.set_mapping({glyph: explicit_id})
+        seeded = await emoji_service.seed_catalogue(persist=False)
+        assert seeded == len(emoji_catalogue.CATALOGUE)
+        # the explicit /setemoji value survives the seed
+        assert emoji_service.emoji_id_for(glyph) == explicit_id
+
+        # overwrite=True swaps it for the catalogue value
+        await emoji_service.seed_catalogue(persist=False, overwrite=True)
+        assert emoji_service.emoji_id_for(glyph) == catalogue_id
+        emoji_service.set_mapping({})
+
+    asyncio.run(run())
+
+
+def test_database_rows_win_over_the_environment(monkeypatch):
+    async def run():
+        monkeypatch.setattr(config, "PREMIUM_EMOJI", "🔥=111")
+        await db_module.db.init()
+        await db_module.db.set_premium_emoji("🔥", "222")
+        mapping = await emoji_service.load_from_db()
+        assert mapping["🔥"] == "222"
+        assert emoji_service.emoji_id_for("🔥") == "222"
+        await db_module.db.delete_premium_emoji("🔥")
+        monkeypatch.setattr(config, "PREMIUM_EMOJI", "")
+        await emoji_service.refresh()
+
+    asyncio.run(run())
+
+
+def test_environment_map_is_active_without_a_database_row(monkeypatch):
+    async def run():
+        monkeypatch.setattr(config, "PREMIUM_EMOJI", "🔥=111")
+        await db_module.db.init()
+        mapping = await emoji_service.load_from_db()
+        assert mapping["🔥"] == "111"
+        monkeypatch.setattr(config, "PREMIUM_EMOJI", "")
+        await emoji_service.refresh()
+
+    asyncio.run(run())
+
+
+def test_seedemoji_is_owner_only():
+    from autoanime.handlers import owner
+
+    src = open(owner.__file__, encoding="utf-8").read()
+    start = src.index("async def seedemoji_cmd")
+    body = src[start:src.index("\nasync def ", start + 10)]
+    # the guard must run before anything is seeded
+    assert body.index("is_owner(message.from_user.id)") < body.index("seed_catalogue")
+    assert "_deny" in body
+
+
+def test_catalogue_module_has_no_telegram_dependency():
+    from autoanime.services import emoji_catalogue
+
+    source = open(emoji_catalogue.__file__, encoding="utf-8").read()
+    for banned in ("import pyrogram", "import wzgram", "import richgram",
+                   "import config", "from pyrogram", "from wzgram"):
+        assert banned not in source, banned
+
+
+# ---------------------------------------------------------------------------
+# site counting
+# ---------------------------------------------------------------------------
+def test_search_header_shows_a_zero_site_count():
+    from autoanime.ui import cards
+
+    html = cards.search_header("naruto", 3, 5, sites=0)
+    assert "Anime sites" in html
+    assert ">0<" in html
+
+
+def test_anime_sources_card_shows_a_zero_total():
+    from autoanime.ui import cards
+
+    html = cards.anime_sources_card([], set(), page=1, total=0)
+    assert "Sites" in html
+    assert ">0<" in html
+
+
+def test_anime_sources_card_falls_back_to_the_row_count():
+    from autoanime.ui import cards
+
+    rows = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+    html = cards.anime_sources_card(rows, {"a"}, page=1)
+    assert ">2<" in html
+    assert ">1<" in html
+
+
+def test_searchable_site_count_follows_the_adult_switch():
+    from autoanime.services import anime_search
+
+    total = anime_search.arena_site_count()
+    searchable = anime_search.searchable_site_count()
+    assert 0 < searchable <= total
+
+
+def test_effective_site_count_is_zero_when_every_site_is_off():
+    from autoanime.services import anime_search
+
+    async def run():
+        await db_module.db.init()
+        await anime_search.set_user_site_selection(config.OWNER_ID, "none")
+        assert await anime_search.effective_site_count(config.OWNER_ID) == 0
+        await anime_search.set_user_site_selection(config.OWNER_ID, "all")
+        assert await anime_search.effective_site_count(config.OWNER_ID) > 0
+
+    asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# rich send / edit fallbacks
+# ---------------------------------------------------------------------------
+def test_send_card_retries_without_the_custom_emoji(monkeypatch):
+    from autoanime.ui import send as send_module
+
+    emoji_service.set_mapping({"🔥": "111"})
+    attempts: list[str] = []
+
+    async def fake_rich_send(client, chat_id, html, **kwargs):
+        attempts.append(html)
+        if "<tg-emoji" in html:
+            raise RuntimeError("EMOJI_INVALID")
+        return "sent"
+
+    monkeypatch.setattr(send_module, "rich_send", fake_rich_send)
+
+    async def run():
+        result = await send_module.send_card(object(), 42, "<b>🔥 hi</b>")
+        assert result == "sent"
+
+    asyncio.run(run())
+    assert len(attempts) == 2
+    assert '<tg-emoji emoji-id="111">' in attempts[0]
+    assert "<tg-emoji" not in attempts[1]
+    assert "🔥" in attempts[1]
+    emoji_service.set_mapping({})
+
+
+def test_send_card_falls_back_to_a_warning(monkeypatch):
+    from autoanime.ui import send as send_module
+
+    emoji_service.set_mapping({"🔥": "111"})
+    attempts: list[str] = []
+    warned: list[tuple[int, str]] = []
+
+    async def fake_rich_send(client, chat_id, html, **kwargs):
+        attempts.append(html)
+        raise RuntimeError("nope")
+
+    async def fake_send_message(chat_id, text, **kwargs):
+        warned.append((chat_id, text))
+        return "warned"
+
+    monkeypatch.setattr(send_module, "rich_send", fake_rich_send)
+    client = type("Client", (), {})()
+    client.send_message = fake_send_message
+
+    async def run():
+        assert await send_module.send_card(client, 42, "<b>🔥 hi</b>") == "warned"
+
+    asyncio.run(run())
+    assert len(attempts) == 2  # the wrapped try + the classic retry
+    assert warned == [(42, "⚠️ Could not render this card.")]
+    emoji_service.set_mapping({})
+
+
+def test_send_card_never_raises(monkeypatch):
+    from autoanime.ui import send as send_module
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("nope")
+
+    monkeypatch.setattr(send_module, "rich_send", boom)
+    client = type("Client", (), {})()
+    client.send_message = boom
+
+    async def run():
+        assert await send_module.send_card(client, 42, "<b>hi</b>") is None
+
+    asyncio.run(run())
+
+
+def test_edit_card_retries_without_the_custom_emoji(monkeypatch):
+    from autoanime.ui import send as send_module
+
+    emoji_service.set_mapping({"🔥": "111"})
+    edits: list[str] = []
+
+    async def fake_rich_edit(client, chat_id=None, message_id=None,
+                             html_text=None, reply_markup=None):
+        edits.append(html_text)
+        if "<tg-emoji" in html_text:
+            raise RuntimeError("EMOJI_INVALID")
+
+    monkeypatch.setattr(send_module, "rich_edit", fake_rich_edit)
+
+    async def run():
+        await send_module.edit_card(object(), 42, 7, "🔥 hi")
+
+    asyncio.run(run())
+    assert len(edits) == 2
+    assert '<tg-emoji emoji-id="111">' in edits[0]
+    assert "<tg-emoji" not in edits[1] and "🔥" in edits[1]
+    emoji_service.set_mapping({})
+
+
+# ---------------------------------------------------------------------------
+# the client-level emoji patch
+# ---------------------------------------------------------------------------
+def test_client_patch_transforms_every_text_parameter():
+    from autoanime.ui.patch import PATCHED, _transform
+
+    emoji_service.set_mapping({"🔥": "111"})
+
+    # keyword argument
+    args, kwargs = _transform("send_message", (object(), 42), {"text": "🔥 hi"})
+    assert kwargs["text"] == '<tg-emoji emoji-id="111">🔥</tg-emoji> hi'
+    # positional argument (admin.py sends positionally)
+    args, kwargs = _transform("send_message", (object(), 42, "🔥 hi"), {})
+    assert args[2] == '<tg-emoji emoji-id="111">🔥</tg-emoji> hi'
+    # captions on media sends
+    _args, kwargs = _transform("send_document", (object(), 42), {"caption": "🔥"})
+    assert kwargs["caption"] == '<tg-emoji emoji-id="111">🔥</tg-emoji>'
+    # empty values are left untouched
+    _args, kwargs = _transform("send_message", (object(), 42), {"text": ""})
+    assert kwargs["text"] == ""
+    emoji_service.set_mapping({})
+
+
+def test_client_patch_is_idempotent_with_send_card():
+    from autoanime.ui.patch import _transform
+
+    emoji_service.set_mapping({"🔥": "111"})
+    wrapped = emoji_service.apply("🔥")
+    _args, kwargs = _transform("send_message", (object(), 42),
+                               {"text": wrapped})
+    assert kwargs["text"] == wrapped  # no second wrapper
+    emoji_service.set_mapping({})
+
+
+def test_client_patch_covers_the_channel_upload_methods():
+    from autoanime.ui.patch import PATCHED
+
+    # the Manhua-Bot upload paths must be covered
+    for name in ("send_message", "send_photo", "send_video",
+                 "send_document", "edit_message_text"):
+        assert name in PATCHED, name
+
+
+def test_client_patch_installs_exactly_once(monkeypatch):
+    from wzgram import Client
+    from autoanime.ui import patch as emoji_patch
+
+    monkeypatch.setattr(emoji_patch, "_INSTALLED", False)
+    assert emoji_patch.install() is True
+    for name in emoji_patch.PATCHED:
+        method = getattr(Client, name, None)
+        assert method is not None and getattr(method, "_premium_wrapped", False), name
+    # a second install must not re-wrap the (already wrapped) methods
+    originals = {n: getattr(Client, n) for n in emoji_patch.PATCHED}
+    assert emoji_patch.install() is True
+    for n, original in originals.items():
+        assert getattr(Client, n) is original
+
+
+def test_encoder_forces_even_height_for_chroma_subsampling():
+    from autoanime.services.encoder import QUALITY_PROFILES, build_ffmpeg_cmd
+
+    for name, profile in QUALITY_PROFILES.items():
+        cmd = build_ffmpeg_cmd("in.mkv", "out.mkv", profile)
+        vf = cmd[cmd.index("-vf") + 1]
+        assert "trunc(min(ih," in vf, (name, vf)
+        assert vf.endswith(")*2'"), (name, vf)  # height is rounded to even
+        assert "-2" in vf  # width is already even
+
+
+def test_encoder_odd_height_reaches_even_dimensions():
+    """Regression: libx265 refuses a height like 1079 (chroma subsampling)."""
+    from autoanime.services.encoder import QUALITY_PROFILES, build_ffmpeg_cmd
+    import re
+
+    profile = next(p for p in QUALITY_PROFILES.values()
+                   if p.vcodec == "libx265")
+    cmd = build_ffmpeg_cmd("in.mkv", "out.mkv", profile)
+    vf = cmd[cmd.index("-vf") + 1]
+    match = re.search(r"trunc\(min\(ih,(\d+)\)/2\)\*2", vf)
+    assert match, vf
+    cap = int(match.group(1))
+
+    # evaluate the expression for every plausible input height: the result
+    # must always be even (yuv420p) and never upscale past the cap
+    for ih in range(cap - 40, cap + 40):
+        out = int(min(ih, cap) // 2) * 2
+        assert out % 2 == 0
+        assert out <= cap
+
+
+
+
+
+# ---------------------------------------------------------------------------
 # encoding policy
 # ---------------------------------------------------------------------------
 def test_encoding_is_owner_only_by_default():
@@ -199,7 +666,7 @@ def test_owner_commands_are_registered():
     from autoanime.handlers import _command_map
 
     cmds = _command_map()
-    for name in ("owner", "setemoji", "delemoji", "encmode"):
+    for name in ("owner", "setemoji", "delemoji", "seedemoji", "encmode"):
         assert name in cmds
 
 

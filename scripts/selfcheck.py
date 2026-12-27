@@ -242,6 +242,15 @@ async def main() -> int:
         check("anime provider instantiate", p.id == "hianime")
         for pid in ("anikoto", "animesalt"):
             check(f"anime provider instantiate ({pid})", get_provider(pid).id == pid)
+        from anime_sources.arena import ArenaSource
+        arena = get_provider("arena")
+        check("arena provider instantiate", isinstance(arena, ArenaSource) and arena.id == "arena")
+        from anime_sources import arena_sites
+        check("arena site catalogue loaded", len(arena_sites.SITES) >= 140,
+              f"{len(arena_sites.SITES)} sites")
+        check("arena adult filter",
+              sum(1 for s in arena_sites.SITES.values() if s.adult) > 0
+              and len(arena_sites.all_sites(adult=False)) < len(arena_sites.SITES))
     except Exception as exc:  # noqa: BLE001
         check("anime sources loaded", False, str(exc))
     try:
@@ -509,6 +518,22 @@ async def main() -> int:
         check("premium emoji fallback", emoji_service.strip(wrapped) == "🔥")
         emoji_service.set_mapping({})
 
+        # catalogue integrity + the client patch (every outbound send)
+        from autoanime.services import emoji_catalogue as _cat
+        check("emoji catalogue size", len(_cat.CATALOGUE) >= 140,
+              f"{len(_cat.CATALOGUE)} entries")
+        bad_pairs = [g for g, (eid, src, _p) in _cat.CATALOGUE.items()
+                     if any(s != src for e2, s, _q in _cat.CATALOGUE.values() if e2 == eid)]
+        check("emoji catalogue ids consistent", not bad_pairs, ", ".join(bad_pairs[:4]))
+        check("emoji catalogue substitutes covered",
+              all(t in _cat.CATALOGUE for t in _cat.SUBSTITUTES.values()),
+              f"{len(_cat.SUBSTITUTES)} substitutions")
+        from autoanime.ui import patch as emoji_patch
+        check("premium emoji client patch", emoji_patch.install() is True
+              and all(getattr(getattr(__import__("wzgram").Client, n, None),
+                              "_premium_wrapped", False) for n in emoji_patch.PATCHED),
+              f"{len(emoji_patch.PATCHED)} client methods")
+
         snap = keepalive.health_snapshot()
         check("keep-alive snapshot", "status" in snap and "keepalive" in snap,
               f"status={snap.get('status')}")
@@ -525,6 +550,24 @@ async def main() -> int:
         check("persistent job queue", any(r["id"] == jb.id for r in rows),
               f"{len(rows)} queued job(s) in the database")
         await _db.db.drop_queued_job(jb.id)
+
+        # the x265 odd-height fix (upstream AutoAnimeBot 47caf18)
+        from autoanime.services.encoder import QUALITY_PROFILES, build_ffmpeg_cmd
+        vf_lines = {name: build_ffmpeg_cmd("in", "out", p)[
+            build_ffmpeg_cmd("in", "out", p).index("-vf") + 1]
+            for name, p in QUALITY_PROFILES.items()}
+        check("encoder even height", all("trunc(min(ih," in vf and vf.endswith(")*2'")
+                                         for vf in vf_lines.values()),
+              f"{len(vf_lines)} profiles")
+        from autoanime.services.extras import _video_duration
+        probe = Path(TMP) / "probe_dur.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc=duration=12:size=160x120:rate=10",
+             str(probe)], capture_output=True)
+        dur = _video_duration(probe) if probe.exists() else 0.0
+        check("extras duration fallback", 10.0 <= dur <= 14.0, f"{dur:.1f}s")
+        probe.unlink(missing_ok=True)
     except Exception as exc:  # noqa: BLE001
         import traceback
         traceback.print_exc()

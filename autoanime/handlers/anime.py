@@ -15,14 +15,15 @@ from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
 from autoanime.ui.templates import (
-    episode_list_buttons, pager_rows, quality_picker_buttons, range_quality_buttons,
-    search_result_buttons,
+    anime_site_buttons, episode_list_buttons, pager_rows, quality_picker_buttons,
+    range_quality_buttons, search_result_buttons,
 )
 from autoanime.utils.formatting import escape
 from autoanime.utils.ranges import parse_range
 
 db = db_module.db
 FAV_PER_PAGE = 10
+SITE_PICKER_PER_PAGE = 12
 
 
 def _default_qi() -> int:
@@ -52,7 +53,8 @@ async def search_and_show(client, message, query: str) -> None:
     )
     await panel.start()
 
-    results = await anime_search.search_anime(query)
+    site_keys = await anime_search.user_site_keys(message.from_user.id)
+    results = await anime_search.search_anime(query, site_keys=site_keys)
     if not results:
         await panel.finish(
             cards.simple_card(
@@ -63,10 +65,13 @@ async def search_and_show(client, message, query: str) -> None:
         )
         return
     token = new_token()
-    ANIME_CACHE[token] = {"query": query, "results": results, "ts": time.time(), "selected": None}
+    sites = await anime_search.effective_site_count(message.from_user.id)
+    ANIME_CACHE[token] = {"query": query, "results": results, "ts": time.time(),
+                          "selected": None, "sites": sites}
     prune(ANIME_CACHE)
     await panel.finish(
-        cards.search_header(query, len(results), len(anime_search.available_anime_sources())),
+        cards.search_header(query, len(results), len(anime_search.available_anime_sources()),
+                            sites=sites),
         search_result_buttons(token, results, 1),
     )
 
@@ -87,7 +92,9 @@ async def cb_search_page(client, cb, token: str, page: str) -> None:
         return
     await edit_card(
         client, cb.message.chat.id, cb.message.id,
-        cards.search_header(entry["query"], len(entry["results"]), len(anime_search.available_anime_sources())),
+        cards.search_header(entry["query"], len(entry["results"]),
+                            len(anime_search.available_anime_sources()),
+                            sites=entry.get("sites", anime_search.arena_site_count())),
         search_result_buttons(token, entry["results"], int(page)),
     )
     await answer_cb(cb)
@@ -102,7 +109,7 @@ async def _show_episodes(client, chat_id: int, message_id: int, token: str,
     r = sel["result"]
     title = (sel.get("meta") or {}).get("title") or r["title"]
     html = cards.series_header(
-        title, anime_search.provider_display(r["provider"]), len(eps), sel.get("meta"),
+        title, anime_search.source_label(r), len(eps), sel.get("meta"),
     )
     fav = None
     if user_id is not None:
@@ -144,13 +151,86 @@ async def cb_pick(client, cb, token: str, idx: str) -> None:
             cards.simple_card(
                 "❌ No episodes",
                 f"Could not load episodes for <b>{escape(r['title'])}</b> from "
-                f"{escape(anime_search.provider_display(r['provider']))}.<br/>Try another result.",
+                f"{escape(anime_search.source_label(r))}.<br/>Try another result.",
             ),
             kb([btn("◀ Results", f"as:{token}:1", style=DANGER),
                 btn("🏠 Home", "home", style=PRIMARY)]),
         )
         return
     await _show_episodes(client, chat_id, msg_id, token, entry, 1, cb.from_user.id)
+
+
+# ---------------------------------------------------------------------------
+# anime-site picker (which of the 146 arena sites to search)
+# ---------------------------------------------------------------------------
+async def _render_site_picker(client, chat_id: int, message_id: int | None,
+                               user_id: int, page: int = 1) -> None:
+    rows = anime_search.arena_site_rows()
+    selected = await anime_search.user_site_keys(user_id)
+    selected_set = set(selected)
+    html = cards.anime_sources_card(rows, selected_set, page=page,
+                                     per_page=SITE_PICKER_PER_PAGE,
+                                     total=anime_search.searchable_site_count())
+    buttons = anime_site_buttons(rows, selected_set, page=page,
+                                 per_page=SITE_PICKER_PER_PAGE)
+    if message_id:
+        await edit_card(client, chat_id, message_id, html, buttons)
+    else:
+        await send_card(client, chat_id, html, buttons)
+
+
+async def sources_callback(client, cb) -> None:
+    """``sources`` / ``ansrc`` — open the anime-site picker."""
+    if not await gate_callback(client, cb):
+        return
+    await _render_site_picker(client, cb.message.chat.id, cb.message.id, cb.from_user.id, 1)
+    await answer_cb(cb)
+
+
+async def cb_site_page(client, cb, page: str) -> None:
+    if not await gate_callback(client, cb):
+        return
+    try:
+        number = int(page)
+    except (TypeError, ValueError):
+        number = 1
+    await _render_site_picker(client, cb.message.chat.id, cb.message.id,
+                              cb.from_user.id, number)
+    await answer_cb(cb)
+
+
+async def cb_site_toggle(client, cb, page: str, key: str) -> None:
+    """Include / exclude one site from this user's searches."""
+    if not await gate_callback(client, cb):
+        return
+    keys = await anime_search.toggle_user_site(cb.from_user.id, key)
+    try:
+        number = int(page)
+    except (TypeError, ValueError):
+        number = 1
+    await _render_site_picker(client, cb.message.chat.id, cb.message.id,
+                              cb.from_user.id, number)
+    await answer_cb(cb, f"✅ {len(keys)} site(s) selected")
+
+
+async def cb_site_all(client, cb) -> None:
+    """Reset the selection to every enabled site."""
+    if not await gate_callback(client, cb):
+        return
+    await anime_search.set_user_site_selection(cb.from_user.id, "all")
+    await _render_site_picker(client, cb.message.chat.id, cb.message.id,
+                              cb.from_user.id, 1)
+    await answer_cb(cb, "✅ All sites enabled")
+
+
+async def cb_site_clear(client, cb) -> None:
+    """Search no arena site at all (legacy providers only)."""
+    if not await gate_callback(client, cb):
+        return
+    await anime_search.set_user_site_selection(cb.from_user.id, "none")
+    await _render_site_picker(client, cb.message.chat.id, cb.message.id,
+                              cb.from_user.id, 1)
+    await answer_cb(cb, "➖ No anime sites — only the legacy providers")
 
 
 async def cb_episodes_page(client, cb, token: str, idx: str, page: str) -> None:
@@ -253,6 +333,9 @@ async def cb_download_all(client, cb, token: str, idx: str, ep_num: str) -> None
 async def _render_favs(client, chat_id: int, message_id: int | None, user_id: int,
                        page: int = 1, *, reply_to: int | None = None) -> None:
     items = await db.list_favorites(user_id)
+    for it in items:
+        it["source"] = anime_search.source_label(
+            {"provider": it.get("provider"), "id": it.get("anime_id")})
     total_pages = max(1, (len(items) + FAV_PER_PAGE - 1) // FAV_PER_PAGE)
     page = max(1, min(int(page), total_pages))
     token = new_token()
@@ -304,7 +387,9 @@ async def cb_fav_open(client, cb, token: str, idx: str) -> None:
     except Exception:  # noqa: BLE001
         meta = None
     new_tok = new_token()
-    result = {"title": fav["title"], "provider": fav["provider"], "id": fav["anime_id"]}
+    result = {"title": fav["title"], "provider": fav["provider"], "id": fav["anime_id"],
+              "source_name": anime_search.source_label(
+                  {"provider": fav["provider"], "id": fav["anime_id"]})}
     ANIME_CACHE[new_tok] = {
         "query": fav["title"], "results": [result], "ts": time.time(),
         "selected": {"idx": 0, "result": result, "episodes": eps, "meta": meta, "current_ep": None},

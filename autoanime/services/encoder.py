@@ -205,7 +205,7 @@ def build_ffmpeg_cmd(input_path: str | Path, output_path: str | Path,
     if has_audio:
         cmd += ["-map", "0:a:0?"]
     cmd += [
-        "-vf", f"scale=-2:'min(ih,{profile.height})'",
+        "-vf", f"scale=-2:'trunc(min(ih,{profile.height})/2)*2'",
         "-c:v", profile.vcodec,
         "-preset", preset,
         "-crf", str(crf),

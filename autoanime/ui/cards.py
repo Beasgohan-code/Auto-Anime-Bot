@@ -36,6 +36,7 @@ def home_card(name: str, user_name: str, stats: dict) -> str:
         "make posters, and auto-post new episodes.</p>"
         + rich_kv_table([
             ("🎬 Anime sources", str(stats.get("anime_sources", 0))),
+            ("🏙️ Anime sites", str(stats.get("anime_sites", 0))),
             ("📚 Manga sources", str(stats.get("manga_sources", 0))),
             ("🔞 Tube sources", str(stats.get("tube_sources", 0))),
             ("👥 Users", str(stats.get("users", 0))),
@@ -59,14 +60,15 @@ def home_buttons():
     return kb(
         [btn("🔍 Search Anime", "hint:anime", style=SUCCESS, raw=True),
          btn("📚 Search Manhua", "hint:manga", style=SUCCESS, raw=True)],
-        [btn("🔞 Hentai Tube", "hint:tube", style=SUCCESS, raw=True),
-         btn("🎨 Posters", "hint:poster", style=PRIMARY, raw=True)],
-        [btn("📅 Ongoing", "ongoing:0", style=PRIMARY, raw=True),
-         btn("🗓️ Schedule", "schedule:0", style=PRIMARY, raw=True)],
-        [btn("❤ Favorites", "favs:1", style=PRIMARY, raw=True),
-         btn("⚙️ Settings", "settings", style=PRIMARY, raw=True)],
-        [btn("📖 Help", "help", style=PRIMARY, raw=True),
-         btn("📢 Channel", url=MAIN_CHANNEL_URL, style=PRIMARY, raw=True)],
+        [btn("🌐 Anime Sites", "animesources", style=PRIMARY, raw=True),
+         btn("🔞 Hentai Tube", "hint:tube", style=SUCCESS, raw=True)],
+        [btn("🎨 Posters", "hint:poster", style=PRIMARY, raw=True),
+         btn("📅 Ongoing", "ongoing:0", style=PRIMARY, raw=True)],
+        [btn("🗓️ Schedule", "schedule:0", style=PRIMARY, raw=True),
+         btn("❤ Favorites", "favs:1", style=PRIMARY, raw=True)],
+        [btn("⚙️ Settings", "settings", style=PRIMARY, raw=True),
+         btn("📖 Help", "help", style=PRIMARY, raw=True)],
+        [btn("📢 Channel", url=MAIN_CHANNEL_URL, style=PRIMARY, raw=True)],
     )
 
 
@@ -88,13 +90,16 @@ def help_buttons():
 
 
 # ------------------------------------------------------------------ searching
-def search_header(query: str, count: int, providers: int) -> str:
+def search_header(query: str, count: int, providers: int, sites: int | None = None) -> str:
+    rows = [
+        ("🔎 Matches", str(count)),
+        ("🌐 Sources searched", str(providers)),
+    ]
+    if sites is not None:
+        rows.append(("🏙️ Anime sites", str(sites)))
     body = (
         f"<p>Results for <b>“{escape(query)}”</b></p>"
-        + rich_kv_table([
-            ("🔎 Matches", str(count)),
-            ("🌐 Sources searched", str(providers)),
-        ])
+        + rich_kv_table(rows)
         + rich_note("Pick a title to see episodes.", expandable=False)
     )
     return _shell("🔍 Anime search", body)
@@ -171,33 +176,98 @@ def done_buttons(ep_key: str, available: list[int], channel_url: str = MAIN_CHAN
 
 
 # ------------------------------------------------------------- info / settings
+MAX_CARD_CHARS = 3600   # Telegram's classic-HTML limit is 4096 (premium-emoji
+                        # markup needs headroom on top)
+
+
+def _capped_list(items: list[str], budget: int) -> list[str]:
+    """Take as many items as fit into ``budget`` characters."""
+    out: list[str] = []
+    used = 0
+    for item in items:
+        cost = len(str(item)) + len("<li></li>")
+        if used + cost > budget:
+            break
+        out.append(str(item))
+        used += cost
+    return out
+
+
 def sources_card(manga_count: int, anime_names: list[str], manga_names: list[str],
                  tube_names: list[str] | None = None,
-                 video_names: list[str] | None = None) -> str:
+                 video_names: list[str] | None = None,
+                 anime_site_count: int | None = None) -> str:
+    """The /sources overview.
+
+    The 146 anime sites are counted here but not listed — they are picked in
+    the site picker (🌐 Anime Sites), which is where a long list belongs.
+    """
     tube_names = tube_names or []
     video_names = video_names or []
     pairs = [
         ("🎬 Anime sources", f"<b>{len(anime_names)}</b>"),
         ("📚 Manga sources", f"<b>{manga_count}</b>"),
     ]
+    if anime_site_count is not None:
+        pairs.insert(1, ("🏙️ Anime sites", f"<b>{anime_site_count}</b>"))
     if video_names:
         pairs.append(("🎞️ Video sources", f"<b>{len(video_names)}</b>"))
     if tube_names:
         pairs.append(("🔞 Tube sources", f"<b>{len(tube_names)}</b>"))
-    body = (
-        rich_kv_table(pairs)
-        + rich_details(f"🎬 Anime sources ({len(anime_names)})",
-                       rich_list([escape(n) for n in anime_names]))
-        + rich_details(f"📚 Manga sources ({manga_count})",
-                       rich_list([escape(n) for n in manga_names[:60]]))
-    )
-    if video_names:
-        body += rich_details(f"🎞️ Video sources ({len(video_names)})",
-                             rich_list([escape(n) for n in video_names]))
-    if tube_names:
-        body += rich_details(f"🔞 Tube sources ({len(tube_names)})",
-                             rich_list([escape(n) for n in tube_names]))
+    body = rich_kv_table(pairs)
+    sections = [
+        ("🎬 Anime sources", anime_names),
+        ("📚 Manga sources", manga_names),
+        ("🎞️ Video sources", video_names),
+        ("🔞 Tube sources", tube_names),
+    ]
+    for title, items in sections:
+        if not items:
+            continue
+        remaining = MAX_CARD_CHARS - len(body) - len(title) - 40
+        if remaining < 60:
+            break
+        chunk = _capped_list(items, remaining)
+        if not chunk:
+            break
+        hidden = len(items) - len(chunk)
+        if hidden > 0:
+            chunk = chunk + [f"… +{hidden} more"]
+        body += rich_details(f"{title} ({len(items)})",
+                             rich_list([escape(n) for n in chunk]))
     return _shell("🌐 Sources", body)
+
+
+def anime_sources_card(rows: list[dict], selected: set[str], page: int = 1,
+                       per_page: int = 12, total: int | None = None,
+                       selected_label: str = "✅ Selected",
+                       mark_on: str = "✅", mark_off: str = "▫️") -> str:
+    """Anime-site picker (the vendored arena catalogue).
+
+    ``total`` is the number of sites the bot can search; it stays visible
+    even when it is zero, because "0 sites" is a real answer (the user
+    switched every site off).  ``selected`` holds the ids that carry the
+    ``mark_on`` glyph — the user's own picks for the public picker, the
+    enabled sites for the owner panel.
+    """
+    enabled = sum(1 for r in rows if r["id"] in selected)
+    start = max(0, (page - 1) * per_page)
+    visible = rows[start:start + per_page]
+    listing = []
+    for r in visible:
+        mark = mark_on if r["id"] in selected else mark_off
+        health = {"good": "🟢", "shaky": "🟡", "down": "🔴"}.get(r.get("health", ""), "⚪")
+        listing.append(f"{mark} {escape(r.get('label') or r.get('name') or r['id'])} {health}")
+    body = (
+        rich_kv_table([
+            ("🌐 Sites", f"<b>{total if total is not None else len(rows)}</b>"),
+            (selected_label, f"<b>{enabled}</b>"),
+        ])
+        + (rich_details(f"Page {page}", rich_list(listing)) if listing else "")
+        + rich_note("Tap a site below to include or exclude it — searches use every selected site.",
+                    expandable=False)
+    )
+    return _shell("🌐 Anime sites", body)
 
 
 def settings_card(title: str, pairs: list[tuple[str, str]], note: str | None = None) -> str:
@@ -378,7 +448,8 @@ def favorites_card(items: list[dict], page: int = 1, per_page: int = 10) -> str:
     start = (page - 1) * per_page
     rows = []
     for it in items[start:start + per_page]:
-        rows.append([f"<b>{escape(it['title'])}</b>", escape(it["provider"])])
+        rows.append([f"<b>{escape(it['title'])}</b>",
+                     escape(it.get("source") or it["provider"])])
     body = (rich_kv_table(rows)
             + rich_note(f"Page {page}/{total_pages} • tap a title to open its episodes."))
     return _shell("❤ Favorites", body)

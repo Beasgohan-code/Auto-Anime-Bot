@@ -38,7 +38,7 @@ async def search_and_show(client, message, query: str) -> None:
             cards.simple_card(
                 "🎞️ Video search",
                 f"Send a title or use <code>/video Sakura</code>.<br/>"
-                f"<b>{len(sources)}</b> Manhua-Bot video vendors are loaded."),
+                f"<b>{len(sources)}</b> video vendors are loaded."),
             kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id,
         )
         return

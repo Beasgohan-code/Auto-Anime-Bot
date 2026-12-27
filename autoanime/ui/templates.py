@@ -277,13 +277,51 @@ def search_result_buttons(token: str, results: list, page: int = 1, per_page: in
         title = r.title if hasattr(r, "title") else r.get("title", "?")
         rows.append([btn(f"{i}. {title}"[:54], f"ap:{token}:{i - 1}", style=PRIMARY, raw=True)])
     rows.extend(pager_rows(lambda p: f"as:{token}:{p}", page, total_pages))
-    rows.append([btn("🏠 Home", "home", style=DANGER)])
+    rows.append([btn("🌐 Anime sites", "ansrc:1", style=PRIMARY),
+                 btn("🏠 Home", "home", style=DANGER)])
     return kb(*rows)
 
 
 # ---------------------------------------------------------------------------
 # Tube (video-tube source kind) buttons
 # ---------------------------------------------------------------------------
+def anime_site_buttons(rows: list, selected: set, page: int = 1, per_page: int = 12):
+    """Anime-site picker. Callbacks: ansrt:{key} toggle, ansrc:{page} page,
+    ansra = all sites, ansrx = clear."""
+    total_pages = max(1, (len(rows) + per_page - 1) // per_page)
+    page = max(1, min(int(page), total_pages))
+    start = (page - 1) * per_page
+    out = []
+    for site in rows[start:start + per_page]:
+        sid = site["id"]
+        on = sid in selected
+        label = f"{'✅' if on else '▫️'} {site.get('label') or site.get('name') or sid}"
+        out.append([btn(label[:54], f"ansrt:{page}:{sid}", style=SUCCESS if on else DANGER, raw=True)])
+    out.append([btn("🌐 All sites", "ansra", style=PRIMARY, raw=True),
+                btn("➖ Clear", "ansrx", style=DANGER, raw=True)])
+    out.extend(pager_rows(lambda p: f"ansrc:{p}", page, total_pages))
+    out.append([btn("🏠 Home", "home", style=DANGER)])
+    return kb(*out)
+
+
+def anime_owner_site_buttons(rows: list, disabled: set, page: int = 1, per_page: int = 12):
+    """Owner-side anime-site toggles. Callbacks: own:animesitetoggle:{key}."""
+    total_pages = max(1, (len(rows) + per_page - 1) // per_page)
+    page = max(1, min(int(page), total_pages))
+    start = (page - 1) * per_page
+    out = []
+    for site in rows[start:start + per_page]:
+        sid = site["id"]
+        off = sid in disabled
+        health = {"good": "🟢", "shaky": "🟡", "down": "🔴"}.get(site.get("health", ""), "⚪")
+        label = f"{'🚫' if off else '✅'} {site.get('label') or site.get('name') or sid} {health}"
+        out.append([btn(label[:54], f"own:animesitetoggle:{page}:{sid}",
+                        style=DANGER if off else SUCCESS, raw=True)])
+    out.extend(pager_rows(lambda p: f"own:animesites:{p}", page, total_pages))
+    out.append([btn("⬅️ Owner panel", "own:panel", style=PRIMARY, raw=True)])
+    return kb(*out)
+
+
 def tube_result_buttons(token: str, results: list, page: int = 1, per_page: int = 10):
     """Tube search results. Callbacks: tpick:{token}:{idx}, tsearch:{token}:{page}, ±100 jumps."""
     total_pages = max(1, (len(results) + per_page - 1) // per_page)

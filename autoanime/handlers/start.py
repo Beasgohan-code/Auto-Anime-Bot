@@ -25,7 +25,7 @@ HELP_COMMANDS = [
     ("anime <name>", "Search anime across every source"),
     ("manga <name>", "Search manhua / manga (PDF or CBZ)"),
     ("tube <name|url>", "Search tube sites or resolve a video URL (yt-dlp)"),
-    ("video <name>", "Search the Manhua-Bot video vendors (14 sites)"),
+    ("video <name>", "Search the video vendors (14 sites)"),
     ("dl <source> <id> [ch]", "Direct manhua chapter download"),
     ("sources", "List every loaded anime + manga source"),
     ("format pdf|cbz", "Pick your manhua file format"),
@@ -63,6 +63,7 @@ HELP_COMMANDS = [
     ("encmode all|owner|off", "Who gets encoded files (owner)"),
     ("setemoji <glyph> <id>", "Register a premium/custom emoji (owner)"),
     ("delemoji <glyph>", "Remove a premium/custom emoji (owner)"),
+    ("seedemoji", "Load the curated custom-emoji catalogue (owner)"),
 ]
 
 
@@ -74,6 +75,7 @@ async def _home_stats() -> dict:
     return {
         "users": users,
         "anime_sources": len(anime_search.available_anime_sources()),
+        "anime_sites": anime_search.arena_site_count(),
         "manga_sources": len(list_manga_sources()),
         "tube_sources": len(tube_service.list_tube_sources()) if config.TUBE_ENABLED else 0,
     }

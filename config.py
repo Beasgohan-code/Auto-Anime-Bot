@@ -177,10 +177,24 @@ LOG_LEVEL = _get("LOG_LEVEL", "INFO").upper()
 MAX_RESULTS = _int("MAX_RESULTS", 12)
 MANGA_SEARCH_TIMEOUT = _int("MANGA_SEARCH_TIMEOUT", 14)
 ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 30)
+# Arena anime-site catalogue (146 sites vendored from the Manhua-Bot arena
+# branch).  ANIME_SITES pins the catalogue to a subset of site keys; empty
+# means "every enabled site".
+ANIME_SITES = [s.strip() for s in _get("ANIME_SITES", "").split(",") if s.strip()]
+ANIME_SEARCH_DEADLINE = _int("ANIME_SEARCH_DEADLINE", 12)   # seconds for the site fan-out
 MANGA_ADULT_SOURCES = _bool("MANGA_ADULT_SOURCES", False)
+ANIME_ADULT_SOURCES = _bool("ANIME_ADULT_SOURCES", False)   # adult arena anime sites
 TUBE_ENABLED = _bool("TUBE_ENABLED", True)                 # adult video-tube path (/tube)
 VIDEO_ADULT_SOURCES = _bool("VIDEO_ADULT_SOURCES", True)   # adult Manhua-Bot video vendors (/video)
 TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube source
+
+# Premium (custom) emoji.  PREMIUM_EMOJI holds an explicit glyph → id map
+# (JSON or "glyph=id;glyph=id").  PREMIUM_EMOJI_SEED loads the curated
+# catalogue at startup and stores it in the database; it only pays off when
+# the bot owner has Telegram Premium (Bot API 9.4), otherwise Telegram
+# rejects the custom emoji and the bot falls back to the standard one.
+PREMIUM_EMOJI = _get("PREMIUM_EMOJI", "")
+PREMIUM_EMOJI_SEED = _bool("PREMIUM_EMOJI_SEED", False)
 
 # /start images (random pick). Empty list = plain rich text card.
 START_IMAGES = [u.strip() for u in _get(
@@ -241,6 +255,22 @@ POSTER_BRAND_BOTTOM = BRAND_BOTTOM
 
 def is_admin(user_id: int | None) -> bool:
     return bool(user_id) and (user_id == OWNER_ID or user_id in ADMINS)
+
+
+# ============================================================================
+# Outbound proxies (optional)
+# ============================================================================
+# A comma-separated list of proxy URLs.  When one is set, the site scrapers
+# rotate through the list so a single IP is not hammered by one host.
+PROXIES = [p.strip() for p in _get("PROXIES", "").split(",") if p.strip()]
+
+
+def proxy_url() -> str | None:
+    """A random proxy from PROXIES (None when no proxy is configured)."""
+    if not PROXIES:
+        return None
+    import random
+    return random.choice(PROXIES)
 
 
 def missing_required() -> list[str]:

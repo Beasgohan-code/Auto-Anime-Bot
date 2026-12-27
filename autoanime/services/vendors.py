@@ -23,6 +23,7 @@ log = logging.getLogger("autoanime.vendors")
 
 KIND_LABELS = {
     "anime": "🎬 Anime",
+    "anime_site": "🏙️ Anime sites",
     "manhua": "📚 Manhua",
     "video": "🎞️ Video",
     "tube": "🔞 Tube",
@@ -37,6 +38,19 @@ def _anime_rows() -> list[dict]:
         rows.append({
             "kind": "anime", "id": sid, "name": name, "url": "",
             "note": "in-process resolver",
+        })
+    return rows
+
+
+def _anime_site_rows(include_adult: bool) -> list[dict]:
+    """The vendored arena catalogue — one row per anime site."""
+    from autoanime.services.anime_search import arena_site_rows
+
+    rows = []
+    for site in arena_site_rows(include_adult=include_adult):
+        rows.append({
+            "kind": "anime_site", "id": site["id"], "name": site["label"], "url": "",
+            "note": "adult" if site.get("adult") else "site",
         })
     return rows
 
@@ -63,7 +77,7 @@ def _video_rows(include_adult: bool) -> list[dict]:
     for entry in video_vendors(include_adult=include_adult):
         rows.append({
             "kind": "video", "id": entry["id"], "name": entry["name"],
-            "url": entry["url"], "note": "Manhua-Bot vendor",
+            "url": entry["url"], "note": "video vendor",
         })
     return rows
 
@@ -87,7 +101,8 @@ def vendor_rows(include_adult: bool | None = None) -> list[dict]:
     if include_adult is None:
         include_adult = config.MANGA_ADULT_SOURCES
     rows: list[dict] = []
-    for getter in (_anime_rows, lambda: _manhua_rows(include_adult),
+    for getter in (_anime_rows, lambda: _anime_site_rows(include_adult),
+                   lambda: _manhua_rows(include_adult),
                    lambda: _video_rows(include_adult), _tube_rows):
         try:
             rows.extend(getter())
@@ -98,7 +113,7 @@ def vendor_rows(include_adult: bool | None = None) -> list[dict]:
 
 def vendor_counts(include_adult: bool | None = None) -> dict[str, int]:
     """How many vendors of each kind are registered."""
-    counts = {"anime": 0, "manhua": 0, "video": 0, "tube": 0}
+    counts = {"anime": 0, "anime_site": 0, "manhua": 0, "video": 0, "tube": 0}
     for row in vendor_rows(include_adult=include_adult):
         counts[row["kind"]] = counts.get(row["kind"], 0) + 1
     return counts

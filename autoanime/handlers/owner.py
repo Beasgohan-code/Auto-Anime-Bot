@@ -21,10 +21,12 @@ from autoanime.services.jobs import manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, DANGER, PRIMARY, SUCCESS
 from autoanime.ui.send import answer_cb, edit_card, send_card
+from autoanime.ui.templates import anime_owner_site_buttons
 from autoanime.utils.formatting import escape
 
 log = logging.getLogger("autoanime.owner")
 db = db_module.db
+SITE_PAGE = 12
 
 
 def is_owner(user_id: int) -> bool:
@@ -43,7 +45,7 @@ async def _deny(client, message) -> None:
 
 async def _panel_card() -> str:
     """Build the owner overview card."""
-    from autoanime.services.vendors import vendor_counts, vendor_summary
+    from autoanime.services.vendors import KIND_LABELS, vendor_counts, vendor_summary
 
     counts = vendor_counts(include_adult=True)
     uptime = max(0, int(time.time() - _started_at()))
@@ -57,7 +59,9 @@ async def _panel_card() -> str:
         ("🧩 Encoding", escape(await encoding_policy.describe())),
         ("🎭 Premium emoji", escape(emoji_service.summary() or "none")),
         ("🧪 Vendors", escape(vendor_summary(include_adult=True))),
-        ("🎞️ Sources", " · ".join(f"{k} {v}" for k, v in counts.items())),
+        ("🎞️ Sources", " · ".join(
+            f"{KIND_LABELS.get(k, k)} {v}" for k, v in counts.items() if v)),
+        ("🌐 Anime sites", escape(await _anime_site_summary())),
         ("📝 Log channel", str(config.SERVICE_LOG_CHANNEL or config.LOG_CHANNEL or "—")),
         ("🤖 Version", escape(config.VERSION)),
     ]
@@ -67,6 +71,17 @@ async def _panel_card() -> str:
             f"{j.title[:18]} E{j.episode}" for j in recent))))
     return cards.settings_card("👑 Owner panel", pairs,
                                 note="Only you can see this panel.")
+
+
+async def _anime_site_summary() -> str:
+    """One-line arena-catalogue summary for the owner panel."""
+    try:
+        from anime_sources import arena_sites
+        total = len(arena_sites.SITES)
+        good, shaky, down = arena_sites.health_counts()
+        return f"{total} total · {good} good · {shaky} shaky · {down} down"
+    except Exception as exc:  # noqa: BLE001
+        return f"unavailable ({exc})"
 
 
 def _started_at() -> float:
@@ -84,10 +99,11 @@ def _panel_buttons() -> list[list]:
     rows += [
         [btn("🧩 Encoding mode", "own:encmode", style=PRIMARY, raw=True),
          btn("🎭 Premium emoji", "own:emoji", style=PRIMARY, raw=True)],
-        [btn("📊 Stats", "adm:stats", style=PRIMARY, raw=True),
-         btn("⚙️ Admin settings", "adm:adminsettings", style=PRIMARY, raw=True)],
-        [btn("🎬 Engines", "adm:engines", style=PRIMARY, raw=True),
-         btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True)],
+        [btn("🌐 Anime sites", "own:animesites", style=PRIMARY, raw=True),
+         btn("📊 Stats", "adm:stats", style=PRIMARY, raw=True)],
+        [btn("⚙️ Admin settings", "adm:adminsettings", style=PRIMARY, raw=True),
+         btn("🎬 Engines", "adm:engines", style=PRIMARY, raw=True)],
+        [btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True)],
         [btn("♻️ Restart", "own:restart", style=DANGER, raw=True),
          btn("🏠 Home", "home", style=DANGER, raw=True)],
     ]
@@ -134,6 +150,16 @@ async def cb_owner(client, callback, action: str, key: str = "") -> None:
         await answer_cb(callback)
         return
 
+    if action == "animesites":
+        await _render_anime_sites(client, callback, 1)
+        await answer_cb(callback)
+        return
+
+    if action == "animesitetoggle":
+        page, _, site_key = key.partition(":")
+        await _toggle_anime_site(client, callback, site_key, page)
+        return
+
     if action == "emoji_del":
         removed = await emoji_service.remove_emoji(key)
         await answer_cb(callback, "Removed." if removed else "Not found.", alert=False)
@@ -150,10 +176,47 @@ async def cb_owner(client, callback, action: str, key: str = "") -> None:
         await edit_card(client, callback.message.chat.id, callback.message.id,
                         cards.simple_card("♻️ Restarting", "The bot will be back in a few seconds."),
                         _panel_kb())
-        await _restart()
+        await _restart(client)
         return
 
     await answer_cb(callback, "Unknown action.", alert=True)
+
+
+async def _render_anime_sites(client, callback, page: int = 1) -> None:
+    """Owner view of the vendored anime-site catalogue (enable / disable)."""
+    from autoanime.services import anime_search
+
+    rows = anime_search.arena_site_rows(include_adult=True)
+    disabled = set(await anime_search.disabled_site_keys())
+    enabled = {r["id"] for r in rows} - disabled
+    html = cards.anime_sources_card(rows, enabled, page=page, per_page=SITE_PAGE,
+                                    total=len(rows), selected_label="✅ Enabled",
+                                    mark_on="✅", mark_off="🚫")
+    buttons = anime_owner_site_buttons(rows, disabled, page=page, per_page=SITE_PAGE)
+    await edit_card(client, callback.message.chat.id, callback.message.id, html, buttons)
+
+
+async def _toggle_anime_site(client, callback, site_key: str, page: str = "1") -> None:
+    """Switch one arena site on / off for every user."""
+    from autoanime.services import anime_search
+
+    if not site_key:
+        await answer_cb(callback, "Unknown site.", alert=True)
+        return
+    disabled = set(await anime_search.disabled_site_keys())
+    if site_key in disabled:
+        disabled.discard(site_key)
+        note = f"✅ {site_key} enabled"
+    else:
+        disabled.add(site_key)
+        note = f"🚫 {site_key} disabled"
+    await anime_search.set_disabled_site_keys(sorted(disabled))
+    try:
+        number = int(page)
+    except (TypeError, ValueError):
+        number = 1
+    await _render_anime_sites(client, callback, number)
+    await answer_cb(callback, note)
 
 
 async def _emoji_card() -> str:
@@ -197,13 +260,13 @@ async def _encode_recent(client, callback, job_id: str) -> None:
                     await _panel_card(), _panel_kb())
 
 
-async def _restart() -> None:
+async def _restart(client=None) -> None:
     """Restart the process (owner only)."""
     import asyncio
 
     from autoanime.services.service_log import notify_restart
     try:
-        await notify_restart(None, "Restart requested from the owner panel.")
+        await notify_restart(client, "Restart requested from the owner panel.")
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -256,6 +319,37 @@ async def delemoji_cmd(client, message) -> None:
         "✅ Removed" if removed else "❌ Not found", escape(glyph)))
 
 
+async def seedemoji_cmd(client, message) -> None:
+    """``/seedemoji`` — load the curated custom-emoji catalogue."""
+    await upsert_user(message)
+    if not is_owner(message.from_user.id):
+        await _deny(client, message)
+        return
+    parts = (message.text or "").split(None, 1)
+    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+    if arg in ("off", "clear", "reset"):
+        cleared = 0
+        for glyph in list(emoji_service.current_map()):
+            if await emoji_service.remove_emoji(glyph):
+                cleared += 1
+        await send_card(client, message.chat.id, cards.simple_card(
+            "🧹 Cleared", f"Removed {cleared} custom emoji mapping(s)."))
+        return
+    persist = arg not in ("temp", "memory")
+    seeded = await emoji_service.seed_catalogue(persist=persist)
+    if not seeded:
+        await send_card(client, message.chat.id, cards.simple_card(
+            "❌ Catalogue unavailable",
+            "The curated emoji catalogue could not be loaded."))
+        return
+    scope = "saved to the database" if persist else "active for this session only"
+    await send_card(client, message.chat.id, cards.simple_card(
+        "✅ Catalogue loaded",
+        f"Activated {seeded} custom emoji mapping(s) — {scope}.<br/>"
+        "Telegram only allows a bot to use a custom emoji when its owner "
+        "has Telegram Premium; otherwise the standard emoji is shown."))
+
+
 async def encmode_cmd(client, message) -> None:
     """``/encmode [all|owner|off]`` — show or change the encoding policy."""
     await upsert_user(message)
@@ -291,14 +385,37 @@ async def vendors_cmd(client, message) -> None:
             f"{row['name']}" + (" 🔞" if row.get("note") == "adult" else ""))
     body = "<p>" + escape(" · ".join(
         f"{KIND_LABELS.get(k, k)} {len(v)}" for k, v in sorted(grouped.items()))) + "</p>"
+    # keep the card inside Telegram's 4096-character limit
+    budget = 3600 - len(body)
+    skipped = 0
     for kind, names in sorted(grouped.items()):
-        body += (f"<p><b>{escape(KIND_LABELS.get(kind, kind))}</b> ({len(names)})<br/>"
-                 + escape(", ".join(names[:120])) + "</p>")
+        if budget < 120:
+            skipped += len(names)
+            continue
+        head = f"<p><b>{escape(KIND_LABELS.get(kind, kind))}</b> ({len(names)})<br/>"
+        room = budget - len(head) - 8
+        shown, used = [], 0
+        for name in names:
+            cost = len(name) + 2
+            if used + cost > room:
+                break
+            shown.append(name)
+            used += cost
+        hidden = len(names) - len(shown)
+        text = ", ".join(shown)
+        if hidden > 0:
+            text += f" … +{hidden} more"
+            skipped += hidden
+        chunk = head + escape(text) + "</p>"
+        body += chunk
+        budget -= len(chunk)
+    if skipped:
+        body += f"<p><i>… {skipped} more source(s) — open the owner panel for the full list</i></p>"
     await send_card(client, message.chat.id,
                     cards.simple_card("🧪 Vendors", body))
 
 
 __all__ = [
-    "cb_owner", "delemoji_cmd", "encmode_cmd", "is_owner", "owner_cmd", "setemoji_cmd",
+    "cb_owner", "delemoji_cmd", "encmode_cmd", "is_owner", "owner_cmd", "seedemoji_cmd", "setemoji_cmd",
     "vendors_cmd",
 ]

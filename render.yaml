@@ -37,3 +37,5 @@ services:
       # - key: LOG_CHANNEL
       # - key: MAIN_CHANNEL
       # - key: PREMIUM_EMOJI
+      # - key: PREMIUM_EMOJI_SEED
+      #   value: "false"

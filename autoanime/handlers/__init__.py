@@ -53,6 +53,7 @@ def _command_map():
         "panel": owner.owner_cmd,
         "setemoji": owner.setemoji_cmd,
         "delemoji": owner.delemoji_cmd,
+        "seedemoji": owner.seedemoji_cmd,
         "encmode": owner.encmode_cmd,
         "vendors": owner.vendors_cmd,
         # pass 4: channels, favorites, force-sub, poster channels

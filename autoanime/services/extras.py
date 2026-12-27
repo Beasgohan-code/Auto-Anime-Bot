@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -75,12 +76,31 @@ def format_media_info(info: dict) -> str:
     )
 
 
+def _video_duration(video: str | Path) -> float:
+    """Duration via ffprobe, with an ffmpeg-stderr fallback (AutoAnimeBot style)."""
+    duration = media_info(video).get("duration") or 0.0
+    if duration > 0:
+        return duration
+    try:
+        proc = subprocess.run(
+            [_ffmpeg(), "-hide_banner", "-i", str(video), "-f", "null", "-"],
+            capture_output=True, text=True, timeout=60,
+        )
+        match = re.search(
+            r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)", proc.stderr or "")
+        if match:
+            h, m, s = match.groups()
+            return int(h) * 3600 + int(m) * 60 + float(s)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("duration fallback failed: %s", exc)
+    return 0.0
+
+
 def make_screenshots(video: str | Path, out_dir: str | Path, count: int = 10) -> list[str]:
     """Grab `count` evenly spaced JPEG screenshots (AutoAnimeBot screenshot grid)."""
     video, out_dir = Path(video), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    info = media_info(video)
-    duration = info.get("duration") or 0.0
+    duration = _video_duration(video)
     if duration <= 0:
         return []
     fps = _ffmpeg()
@@ -103,14 +123,26 @@ def make_screenshots(video: str | Path, out_dir: str | Path, count: int = 10) ->
 
 
 def make_sample_clip(video: str | Path, out_path: str | Path, seconds: int = 15) -> str | None:
-    """Cut a short sample clip (stream copy, small re-encode fallback)."""
+    """Cut a short sample clip (starts 25% in, capped to 720p).
+
+    The old version re-encoded the first seconds at source resolution —
+    which usually meant the opening play, a big file and a slow encode.
+    Seeking past the intro and scaling down produces a smaller, faster,
+    more representative sample.
+    """
     video, out_path = Path(video), Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fps = _ffmpeg()
+    duration = _video_duration(video)
+    # skip the OP: start a quarter in once the episode is long enough
+    start = max(1.0, duration * 0.25) if duration > 4 * max(1, seconds) else 0.0
     try:
         proc = subprocess.run(
-            [fps, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video),
-             "-t", str(max(1, int(seconds))), "-c:v", "libx264", "-preset", "veryfast",
+            [fps, "-y", "-hide_banner", "-loglevel", "error",
+             "-ss", f"{start:.2f}", "-i", str(video),
+             "-t", str(max(1, int(seconds))),
+             "-vf", "scale=-2:'trunc(min(720,ih)/2)*2'",
+             "-c:v", "libx264", "-preset", "veryfast",
              "-crf", "30", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
              str(out_path)],
             capture_output=True, timeout=180,

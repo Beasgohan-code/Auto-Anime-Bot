@@ -375,9 +375,11 @@ async def sources_cmd(client, message) -> None:
     tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
     videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
+    anime_sites = anime_search.searchable_site_count()
     await send_card(client, message.chat.id,
-                    cards.sources_card(len(mangas), animes, mangas, tubes, videos),
-                    kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
+                    cards.sources_card(len(mangas), animes, mangas, tubes, videos, anime_sites),
+                    kb([btn("🌐 Anime Sites", "animesources", style=PRIMARY),
+                        btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
 
 
 async def sources_callback(client, cb) -> None:
@@ -388,7 +390,9 @@ async def sources_callback(client, cb) -> None:
     tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
     videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
+    anime_sites = anime_search.searchable_site_count()
     await edit_card(client, cb.message.chat.id, cb.message.id,
-                    cards.sources_card(len(mangas), animes, mangas, tubes, videos),
-                    kb([btn("🏠 Home", "home", style=PRIMARY)]))
+                    cards.sources_card(len(mangas), animes, mangas, tubes, videos, anime_sites),
+                    kb([btn("🌐 Anime Sites", "animesources", style=PRIMARY),
+                        btn("🏠 Home", "home", style=PRIMARY)]))
     await answer_cb(cb)
