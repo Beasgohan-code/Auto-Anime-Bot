@@ -16,7 +16,7 @@ reflect that direction.
 | A3 | Cancelled worker calls global `terminate_all()` — kills other jobs' processes | **Critical** | ✅ fixed (Phase 1: job-scoped termination) |
 | A4 | `_safe_cleanup()` deletes the work dir while futures may still run | **Critical** | ✅ fixed (Phase 1: defer-and-retry lifecycle) |
 | A5 | `/selftest` + detailed `/health` exposed without auth | Medium | ❌ open — deferred with the skipped Phase 4 |
-| A6 | `user_site_keys()` / `effective_site_count()` filter at different stages | Medium | ❌ open |
+| A6 | `user_site_keys()` / `effective_site_count()` filter at different stages | Medium | ✅ fixed — canonical `resolve_site_selection()` (commit `feat: canonical site selection`) |
 | A7 | Restart recovery / concurrency / cancellation under-tested | Medium | ✅ partially closed (Phase 1 tests); persistence-recovery tests still to come |
 | B1 | Canonical anime identity + duplicate matching | improvement | kept: `normalize_id` + ranking (documented) |
 | B2 | Source-specific timeout policies | improvement | kept: per-call timeouts + `ANIME_SEARCH_DEADLINE` (documented) |
@@ -233,6 +233,18 @@ source). Key fixes:
   button head has a router branch, `adm:*`/`own:*` enforce permissions
   server-side against a non-privileged user, unknown/expired callbacks
   answer politely. Tests: `tests/test_command_audit.py` (14).
+
+## A6 — One canonical site selection (fixed)
+
+`_searchable_universe()` applies the adult policy in exactly one place;
+`resolve_site_selection(user_id)` layers user selection → `ANIME_SITES`
+pin → disabled list → universe pruning and returns
+`(site_keys, searchable_total, effective_count)`. `user_site_keys()` and
+`effective_site_count()` delegate to it, so they can no longer diverge.
+`search_anime` scopes `site_keys` to the arena provider only (legacy
+providers are searched unfiltered — regression-tested). Stale DB keys
+and crafted callbacks cannot select sites outside the universe.
+Tests: `tests/test_site_selection.py` (10).
 
 ## A2 / A5 — skipped phase (owner direction)
 

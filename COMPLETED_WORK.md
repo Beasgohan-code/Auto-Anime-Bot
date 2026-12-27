@@ -27,6 +27,12 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## A6 canonical selection phase
+
+- One canonical site-selection/count system (`resolve_site_selection`);
+  legacy providers proven unfiltered; stale/crafted selections provably
+  pruned. Tests: 10. See `MASTER_AUDIT.md` A6.
+
 ## Live search UI phase
 
 - Anime + manhua search thinking cards now show a live per-source board

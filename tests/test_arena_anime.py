@@ -269,7 +269,9 @@ def test_anime_site_picker_renders_and_toggles():
         assert any("ansrt:" in (b.callback_data or "") for row in buttons for b in row)
 
         before = await anime_search.user_site_keys(999)
-        assert len(before) == anime_search.arena_site_count()
+        # canonical selection: the default universe is the searchable set
+        # (adult policy applied) — not the full catalogue
+        assert len(before) == anime_search.searchable_site_count()
 
         cb2 = _cb("ansrt:1:9anime")
         await callbacks.callback_router(client, cb2)
@@ -279,7 +281,7 @@ def test_anime_site_picker_renders_and_toggles():
 
         cb3 = _cb("ansra")
         await callbacks.callback_router(client, cb3)
-        assert len(await anime_search.user_site_keys(999)) == anime_search.arena_site_count()
+        assert len(await anime_search.user_site_keys(999)) == anime_search.searchable_site_count()
 
         cb4 = _cb("ansrx")
         await callbacks.callback_router(client, cb4)

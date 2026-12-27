@@ -80,14 +80,9 @@ def arena_site_count() -> int:
 
 
 def searchable_site_count() -> int:
-    """How many catalogue sites the bot can actually search right now.
-
-    The catalogue holds every site; the adult ones are only reachable when
-    ``ANIME_ADULT_SOURCES`` is on, so this is the number the UI reports.
-    """
+    """How many catalogue sites are searchable right now (the universe)."""
     try:
-        from anime_sources import arena_sites
-        return len(arena_sites.all_sites(adult=config.ANIME_ADULT_SOURCES))
+        return len(_searchable_universe())
     except Exception:  # noqa: BLE001
         return arena_site_count()
 
@@ -243,45 +238,60 @@ async def user_selection(user_id: int | None) -> tuple[str, list[str]]:
     return _parse_selection(raw)
 
 
-async def user_site_keys(user_id: int | None) -> list[str]:
-    """Effective site keys for this user.
-
-    Honours, in order: the user's own selection, the owner's disabled list
-    and the ``ANIME_SITES`` env pin.
-    """
+def _searchable_universe() -> list[str]:
+    """The ONE canonical site universe (adult policy applied exactly here)."""
     from anime_sources import arena_sites
+    return [s.key for s in arena_sites.all_sites(adult=bool(config.ANIME_ADULT_SOURCES))]
 
+
+async def resolve_site_selection(user_id: int | None) -> tuple[list[str], int, int]:
+    """The ONE canonical selection — every counter and UI surface reads this.
+
+    Returns ``(site_keys, searchable_total, effective_count)`` where
+    ``site_keys`` are the arena keys this user's next search will query.
+    In order: the user's own selection → the ``ANIME_SITES`` env pin →
+    the owner's disabled list → the adult-policy universe.  Stale keys
+    (sites removed from the catalogue, adult sites with the policy off)
+    are pruned here, so neither stale DB settings nor crafted callbacks
+    can ever select a site outside the universe.
+    """
+    universe = _searchable_universe()
+    universe_set = set(universe)
     mode, stored = await user_selection(user_id)
     disabled = set(await disabled_site_keys())
     allowed = set(config.ANIME_SITES) if config.ANIME_SITES else None
 
     if mode == "none":
-        return []
-    keys = list(arena_sites.SITES) if mode == "all" else list(stored)
+        return [], len(universe), 0
+    keys = list(universe) if mode == "all" else list(stored)
     if allowed is not None:
         keys = [k for k in keys if k in allowed]
     if disabled:
         keys = [k for k in keys if k not in disabled]
+    keys = [k for k in keys if k in universe_set]
+    seen: set[str] = set()
+    ordered = []
+    for k in keys:
+        if k not in seen:
+            seen.add(k)
+            ordered.append(k)
+    return ordered, len(universe), len(ordered)
+
+
+async def user_site_keys(user_id: int | None) -> list[str]:
+    """Effective site keys for this user (see ``resolve_site_selection``)."""
+    keys, _total, _effective = await resolve_site_selection(user_id)
     return keys
 
 
 async def effective_site_count(user_id: int | None) -> int:
     """How many catalogue sites this user's next search really covers.
 
-    The answer takes the user's own selection, the owner's disabled list,
-    the ``ANIME_SITES`` pin *and* the adult filter into account, so it
-    always matches the number of sites that are actually queried.
+    Cannot diverge from ``user_site_keys`` — both delegate to
+    ``resolve_site_selection``.
     """
-    keys = await user_site_keys(user_id)
-    if not keys:
-        return 0
-    try:
-        from anime_sources import arena_sites
-        wanted = set(keys)
-        adult = config.ANIME_ADULT_SOURCES
-        return sum(1 for s in arena_sites.all_sites(adult=adult) if s.key in wanted)
-    except Exception:  # noqa: BLE001
-        return len(keys)
+    _keys, _total, effective = await resolve_site_selection(user_id)
+    return effective
 
 
 async def set_user_site_selection(user_id: int, mode: str, keys: list[str] | None = None) -> None:
@@ -416,7 +426,8 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
     providers = [source] if source and source != "all" else [s for s, _ in available_anime_sources()]
 
     async def tracked(pid: str):
-        res = await _search_one(pid, query, site_keys)
+        # site_keys are ARENA keys — legacy providers are searched unfiltered
+        res = await _search_one(pid, query, site_keys if pid == ARENA_PROVIDER else None)
         if progress_cb is not None:
             try:
                 progress_cb(pid, len(res or []))
@@ -424,8 +435,8 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
                 pass
         return res
 
-    tasks = [tracked(pid) for pid in providers]
-    chunks = await asyncio.gather(*tasks, return_exceptions=True)
+    tracked_tasks = [tracked(pid) for pid in providers]
+    chunks = await asyncio.gather(*tracked_tasks, return_exceptions=True)
 
     results, seen = [], set()
     for pid, chunk in zip(providers, chunks):
