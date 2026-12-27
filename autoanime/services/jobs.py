@@ -314,9 +314,17 @@ class JobManager:
             if stale:
                 log.info("restart recovery: %d job(s) were in flight and were re-queued", stale)
             rows = await db_module.db.list_queued_jobs("queued")
+            cancelled_rows = await db_module.db.list_queued_jobs("cancelled")
         except Exception as exc:  # noqa: BLE001
             log.warning("restart recovery failed: %s", exc)
             return 0
+        for row in cancelled_rows:
+            # a cancelled job stays cancelled across restarts — purge the
+            # durable row instead of ever re-queueing it
+            await self._drop_persisted_row(row.get("id", ""))
+        if cancelled_rows:
+            log.info("restart recovery: dropped %d cancelled job row(s)",
+                     len(cancelled_rows))
         recovered = 0
         for row in rows:
             try:
@@ -524,6 +532,10 @@ class JobManager:
         if job is not None:
             job.cancelled = True
             job.extra["cancel_reason"] = "user"
+            # durable cancel state FIRST: restart recovery only re-queues
+            # 'queued' rows and reset_stale_jobs only touches 'running'
+            # rows, so a persisted 'cancelled' row can never resurrect
+            await self._mark_persisted(job, "cancelled")
             task = self._run_tasks.get(job_id)
             if task and not task.done():
                 task.cancel()
@@ -532,6 +544,9 @@ class JobManager:
             if isinstance(item, Job) and item.id == job_id:
                 item.cancelled = True
                 item.extra["cancel_reason"] = "user"
+                # same durable write — a restart before a worker picks the
+                # job up must not resurrect it (this was the reported bug)
+                await self._mark_persisted(item, "cancelled")
                 return True
         return False
 
@@ -543,6 +558,7 @@ class JobManager:
             if job is not None:
                 job.cancelled = True
                 job.extra["cancel_reason"] = "user"
+                await self._mark_persisted(job, "cancelled")
             if task and not task.done():
                 task.cancel()
             count += 1
@@ -550,6 +566,7 @@ class JobManager:
             if isinstance(item, Job) and not item.cancelled:
                 item.cancelled = True
                 item.extra["cancel_reason"] = "user"
+                await self._mark_persisted(item, "cancelled")
                 count += 1
         return count
 

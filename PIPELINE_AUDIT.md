@@ -35,6 +35,12 @@ enqueue → persist (durable queue row) → worker picks up → per-job task
 - `cancel_job(job_id)` cancels one active job (terminates its processes,
   sends the ⏹️ card, drops or re-queues the persisted row depending on
   cancel reason) or one queued job (skipped before execution).
+- **Cancellation is durable**: `cancel_job`/`cancel_all` write
+  `status='cancelled'` to the persistent queue row BEFORE stopping the
+  task/worker. Restart recovery re-queues only `'queued'` rows,
+  `reset_stale_jobs` resets only `'running'` rows, and `recover()` purges
+  `'cancelled'` rows — a cancelled job can never resurrect after a
+  restart (regression-tested in `tests/test_cancel_persistence.py`).
 - `cancel_all()` exists for owner-level "stop everything"; `terminate_all()`
   remains for shutdown only.
 - User surface: `/cancel [job_id]` + the ⏹ Cancel job button on every

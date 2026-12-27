@@ -27,6 +27,14 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Post-audit fixes
+
+- **Durable cancellation** (user-reported restart regression): a cancelled
+  job re-appeared after a restart because the cancel lived only in memory.
+  Cancel state is now persisted (`status='cancelled'`) before the task is
+  stopped, recovery purges cancelled rows, and DB-level tests prove
+  `reset_stale_jobs` cannot touch them. Commit: (this one). Tests: 6.
+
 ## Known open items
 
 - A6 (canonical site selection refactor) — still open, Medium.
