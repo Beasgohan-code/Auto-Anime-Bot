@@ -112,6 +112,15 @@ def arena_site_rows(include_adult: bool | None = None) -> list[dict]:
     return rows
 
 
+def adult_site_keys() -> set[str]:
+    """The adult arena site keys (for 18 badges on live boards)."""
+    try:
+        from anime_sources import arena_sites
+    except Exception:  # noqa: BLE001
+        return set()
+    return {s.key for s in arena_sites.all_sites(adult=True)}
+
+
 def arena_site_labels() -> dict[str, str]:
     """Display names, disambiguated when two sites share one name."""
     try:
@@ -470,7 +479,7 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
         res = await _search_one(pid, query, site_keys if pid == ARENA_PROVIDER else None)
         if progress_cb is not None:
             try:
-                progress_cb(pid, len(res or []))
+                progress_cb(pid, len(res or []), res or [])
             except Exception:  # noqa: BLE001
                 pass
         return res

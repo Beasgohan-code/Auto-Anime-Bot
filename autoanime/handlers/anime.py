@@ -14,7 +14,7 @@ from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
-from autoanime.ui.thinking import run_thinking
+from autoanime.ui.thinking import run_thinking, LiveBoard
 from autoanime.ui.templates import (
     anime_site_buttons, episode_list_buttons, pager_rows, quality_picker_buttons,
     range_quality_buttons, search_result_buttons,
@@ -52,21 +52,23 @@ async def search_and_show(client, message, query: str) -> None:
     site_keys = await anime_search.user_site_keys(message.from_user.id)
     # live per-source board: every provider starts ⏳ and flips to
     # ✅ N hits / ❌ no results as it answers — the user watches the
-    # search happen instead of a generic spinner
-    board = {
-        pid: ["⏳", name or pid, ""]
-        for pid, name in anime_search.available_anime_sources()
-    }
+    # search happen instead of a generic spinner — grouped # / Title / Sites
+    # table (Manhua-Bot tgui style) that fills in as sources answer
+    sources = anime_search.available_anime_sources()
+    names = {pid: name or pid for pid, name in sources}
+    board = LiveBoard(query, total=len(sources))
+    adult_keys = anime_search.adult_site_keys()
 
-    def progress_cb(pid: str, count: int) -> None:
-        row = board.get(pid)
-        if row is None:
-            row = board[pid] = ["⏳", pid, ""]
-        row[0] = "✅" if count else "❌"
-        row[2] = f"{count} hits" if count else "no results"
+    def progress_cb(pid: str, count: int, rows: list | None = None) -> None:
+        board.add([
+            (r.get("title"), r.get("source_name") or names.get(pid, pid),
+             pid == anime_search.ARENA_PROVIDER and r.get("site_key") in adult_keys)
+            for r in rows or []
+        ])
+        board.provider_done()
 
     def live_rows():
-        return [tuple(row) for row in board.values()]
+        return board
 
     panel, results = await run_thinking(
         client, chat_id, "Searching anime", query,

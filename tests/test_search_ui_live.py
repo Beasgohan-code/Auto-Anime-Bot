@@ -100,7 +100,7 @@ def test_search_anime_reports_progress_per_provider(monkeypatch):
 
     events = []
 
-    def cb(pid, count):
+    def cb(pid, count, rows):
         events.append((pid, count))
 
     async def scenario():
@@ -158,3 +158,165 @@ def test_search_header_without_top_is_unchanged():
 
     html = cards.search_header("q", 3, 2, sites=5)
     assert "🥇 <b>" not in html
+
+
+# ---------------------------------------------- grouped results table board
+def _make_board(query="dragon ball", total=99):
+    from autoanime.ui.thinking import LiveBoard
+    return LiveBoard(query, total=total)
+
+
+def test_live_board_groups_titles_across_providers_and_ranks_exact_first():
+    board = _make_board()
+    board.add([
+        ("Dragon Ball Z", "Erofus", False),
+        ("Dragon Ball", "MangaKatana", False),
+    ])
+    board.provider_done()
+    board.add([
+        ("Dragon Ball", "MangaNow", False),
+        ("Dragon Ball GT", "Mangabat", False),
+        ("dragon ball!", "Comizy", False),      # normalises into the same group
+    ])
+    board.provider_done()
+    rows = board.table_rows()
+    assert rows[0][0] == 1 and rows[0][1] == "Dragon Ball", \
+        "the exact match with the most sites ranks first"
+    assert "MangaKatana" in rows[0][2] and "MangaNow" in rows[0][2] \
+        and "Comizy" in rows[0][2], "all sites that found the title are listed"
+    assert len(rows) == 3
+
+
+def test_live_board_sites_cell_caps_at_three_with_plus_n():
+    board = _make_board()
+    board.add([
+        ("Overload", "SiteA", False), ("Overload", "SiteB", False),
+        ("Overload", "SiteC", False), ("Overload", "SiteD", False),
+        ("Overload", "SiteE", False),
+    ])
+    rows = board.table_rows()
+    assert "+2" in rows[0][2], "five sites render as three names + '+2'"
+
+
+def test_live_board_adult_titles_get_an_18_badge():
+    board = _make_board()
+    board.add([("Lust Overload", "Erofus", True)])
+    html_rows = board.table_rows()
+    assert "18" in html_rows[0][1], "adult titles carry the 18 badge"
+
+
+def test_live_board_answered_line():
+    board = _make_board(total=99)
+    board.provider_done(); board.provider_done()
+    line = board.answered_line()
+    assert "2 of 99" in line and "answered" in line
+
+
+def test_processing_card_renders_grouped_table():
+    from autoanime.ui.thinking import processing_card
+    html = processing_card(
+        "Searching manga", "dragon ball", 3, 14.0,
+        table_rows=[(1, "Dragon Ball", "MangaKatana, MangaNow, Comizy +5"),
+                    (2, "Dragon Ball Z", "Erofus")],
+        answered_line="42 of 99 sites have answered")
+    assert "<pre>" in html, "tables render monospaced (Manhua-Bot tgui style)"
+    assert "Title" in html and "Sites" in html
+    assert "42 of 99 sites have answered" in html
+    assert "MangaKatana, MangaNow, Comizy +5" in html
+    assert "Erofus" in html
+
+
+def test_processing_card_table_escapes_html():
+    from autoanime.ui.thinking import processing_card
+    html = processing_card(
+        "q", "x", 0, None,
+        table_rows=[(1, "<script>bad</script>", "Site<b>x</b>")],
+        answered_line="1 of 2 sites have answered")
+    assert "<script>" not in html and "<b>x</b>" not in html
+    assert "bad" in html and "Site" in html
+
+
+def test_search_anime_passes_rows_to_progress_cb(monkeypatch):
+    from autoanime.services import anime_search as svc
+
+    monkeypatch.setattr(svc, "available_anime_sources",
+                        lambda: [("provA", "Provider A")])
+
+    async def fake_one(pid, query, site_keys=None):
+        return [{"title": f"T from {pid}", "id": f"{pid}-1", "provider": pid,
+                 "source_name": "SrcName"}]
+
+    monkeypatch.setattr(svc, "_search_one", fake_one)
+    events = []
+
+    def cb(pid, count, rows):
+        events.append((pid, count, rows))
+
+    _run(svc.search_anime("query", progress_cb=cb))
+    pid, count, rows = events[0]
+    assert (pid, count) == ("provA", 1)
+    assert rows and rows[0]["title"] == "T from provA", \
+        "the live board needs the actual rows, not just counts"
+
+
+def test_search_manga_passes_rows_to_progress_cb(monkeypatch):
+    from autoanime.services import manga as manga_service
+
+    class FakeScraper:
+        async def search(self, q):
+            return [{"title": "Solo Leveling", "url": "https://x/1",
+                     "source_name": "Fake"}]
+
+    monkeypatch.setattr(manga_service, "get_scraper", lambda s: FakeScraper())
+    monkeypatch.setattr(manga_service, "source_name", lambda s: "Fake")
+    monkeypatch.setattr(manga_service, "list_manga_sources",
+                        lambda include_adult=None: [{"id": "fakesrc", "name": "Fake",
+                                                     "adult": False}])
+    events = []
+
+    def cb(sid, count, rows):
+        events.append((sid, count, rows))
+
+    _run(manga_service.search_manga("solo", progress_cb=cb))
+    sid, count, rows = events[0]
+    assert (sid, count) == ("fakesrc", 1)
+    assert rows and rows[0]["title"] == "Solo Leveling"
+
+
+def test_run_processing_streams_the_grouped_table(monkeypatch):
+    from autoanime.ui import thinking as th
+
+    updates = []
+
+    class FakePanel:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def start(self, *a, **kw):
+            return None
+
+        async def update(self, html, **kw):
+            updates.append(html)
+
+        async def finish(self, html=None, **kw):
+            updates.append(html or "")
+
+    monkeypatch.setattr(th, "LivePanel", FakePanel)
+
+    board = _make_board(query="q", total=2)
+    board.add([("Title A", "Site1", False)])
+
+    async def slow_search():
+        await asyncio.sleep(0.12)
+        return ["r1"]
+
+    async def scenario():
+        return await th.run_processing(
+            None, 1, "Searching", "q", slow_search(),
+            min_interval=0.05, live_rows_fn=lambda: board)
+
+    _run(scenario())
+    streamed = "".join(updates)
+    assert "Title A" in streamed and "Site1" in streamed, \
+        "the grouped table must reach the panel while the search runs"
+    assert "<pre>" in streamed

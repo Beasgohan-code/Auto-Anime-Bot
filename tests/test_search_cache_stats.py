@@ -71,7 +71,8 @@ def test_progress_cb_fires_on_cache_hit(monkeypatch):
     _fake_arena(monkeypatch, calls, ROWS)
     _run(anime_search.search_anime("naruto"))
     seen = []
-    _run(anime_search.search_anime("naruto", progress_cb=lambda pid, n: seen.append((pid, n))))
+    _run(anime_search.search_anime(
+        "naruto", progress_cb=lambda pid, n, rows=None: seen.append((pid, n))))
     assert seen and seen[0][1] == 1, "cached hits still report per-provider counts"
 
 

@@ -16,7 +16,7 @@ from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
-from autoanime.ui.thinking import run_thinking
+from autoanime.ui.thinking import run_thinking, LiveBoard
 from autoanime.ui.templates import DIVIDER, pager_rows
 from autoanime.utils.formatting import escape, truncate
 from autoanime.utils.ranges import parse_range
@@ -81,23 +81,22 @@ async def search_and_show(client, message, query: str) -> None:
         )
         return
     chat_id = message.chat.id
-    # live per-source board (same as anime): sources flip ⏳ → ✅/❌ live
-    board = {
-        entry["id"]: ["⏳", entry.get("name") or entry["id"], ""]
-        for entry in manga_service.list_manga_sources()
-    }
+    # live grouped # / Title / Sites board (same as anime) as sources answer
+    entries = manga_service.list_manga_sources()
+    board = LiveBoard(query, total=len(entries))
+    adult_ids = {e["id"] for e in entries if e.get("adult")}
 
-    def progress_cb(sid: str, count: int) -> None:
-        row = board.get(sid)
-        if row is None:
-            row = board[sid] = ["⏳", sid, ""]
-        row[0] = "✅" if count else "❌"
-        row[2] = f"{count} hits" if count else "no results"
+    def progress_cb(sid: str, count: int, rows: list | None = None) -> None:
+        board.add([
+            (r.get("title"), r.get("source_name") or sid, sid in adult_ids)
+            for r in rows or []
+        ])
+        board.provider_done()
 
     panel, results = await run_thinking(
         client, chat_id, "Searching manhua", query,
         manga_service.search_manga(query, progress_cb=progress_cb),
-        live_rows_fn=lambda: [tuple(row) for row in board.values()])
+        live_rows_fn=lambda: board)
     if not results:
         await panel.finish(
             cards.simple_card("❌ No results",

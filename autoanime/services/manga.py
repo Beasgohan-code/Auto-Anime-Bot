@@ -202,7 +202,7 @@ async def search_manga(query: str, sources: list[str] | None = None,
             res = await _search_one(sid, query)
             if progress_cb is not None:
                 try:
-                    progress_cb(sid, len(res or []))
+                    progress_cb(sid, len(res or []), res or [])
                 except Exception:  # noqa: BLE001
                     pass
             return res

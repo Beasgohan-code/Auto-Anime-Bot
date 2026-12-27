@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 
 import richgram
 
@@ -32,14 +33,80 @@ PHASES = (
 )
 
 
+class LiveBoard:
+    """Grouped ``# / Title / Sites`` board for the live search card.
+
+    Handlers feed raw rows (``(title, site_name, adult)`` tuples) as
+    providers answer; the board groups them by normalised title, ranks
+    groups best-match first (most sites breaking ties) and renders the
+    ranked table — the same shape the results card uses.
+    """
+
+    def __init__(self, query: str, total: int = 0, cap: int = 8):
+        self.query = str(query or "")
+        self.total = max(0, int(total))
+        self.cap = max(1, int(cap))
+        self._answered = 0
+        self._groups: "OrderedDict[str, dict]" = OrderedDict()
+
+    def add(self, rows) -> None:
+        """Record hits: rows = iterable of (title, site_name, adult)."""
+        from autoanime.services.anime_search import _title_key
+        for title, site, adult in rows or ():
+            key = _title_key(str(title or ""))
+            if not key:
+                continue
+            group = self._groups.get(key)
+            if group is None:
+                group = self._groups[key] = {"title": str(title).strip(), "sites": []}
+            group["sites"].append((str(site or "").strip(), bool(adult)))
+
+    def provider_done(self) -> None:
+        """One provider answered (result or failure)."""
+        self._answered += 1
+
+    def _ranked(self) -> list[dict]:
+        from autoanime.services.anime_search import _match_score
+        from autoanime.services.anime_search import _title_key as tk
+        qk = tk(self.query)
+        scored = []
+        for i, (key, group) in enumerate(self._groups.items()):
+            scored.append((-_match_score(qk, key), -len(group["sites"]), i, key, group))
+        scored.sort(key=lambda t: t[:4])
+        return [g for *_, g in scored]
+
+    def table_rows(self) -> list[tuple[int, str, str]]:
+        """(rank, title, sites) rows — PLAIN text (the tgui table escapes)."""
+        from autoanime.ui.tgui import extract_title, trunc
+        rows = []
+        for rank, group in enumerate(self._ranked()[: self.cap], 1):
+            names = [n for n, _a in group["sites"] if n]
+            shown = ", ".join(names[:3])
+            if len(names) > 3:
+                shown += f" +{len(names) - 3}"
+            adult = any(a for _n, a in group["sites"])
+            title = trunc(extract_title(group["title"]), 38)
+            title += " ·18" if adult else ""
+            rows.append((rank, title, shown))
+        return rows
+
+    def answered_line(self) -> str:
+        if self.total:
+            return f"{self._answered} of {self.total} sites have answered"
+        return f"{self._answered} sites have answered"
+
+
 def processing_card(label: str, query: str, tick: int = 0,
                     elapsed: float | None = None,
-                    live_rows: list[tuple[str, str, str]] | None = None) -> str:
+                    live_rows: list[tuple[str, str, str]] | None = None,
+                    table_rows: list[tuple[int, str, str]] | None = None,
+                    answered_line: str | None = None) -> str:
     """One frame of the official "thinking" card (Bot API 10.x rich).
 
-    ``live_rows`` is the real per-source progress board — (icon, name,
-    note) tuples like ("✅", "Hianime", "12 hits") — rendered while the
-    sources answer, so the user watches the search happen.
+    ``table_rows`` is the grouped results board — (rank, title, sites)
+    rows from :class:`LiveBoard` — rendered as a rich table so the user
+    watches results assemble.  ``live_rows`` is the legacy per-source
+    progress board ((icon, name, note) tuples) kept for compatibility.
     """
     phase = PHASES[tick % len(PHASES)]
     timer = f" · <code>{elapsed:.0f}s</code>" if elapsed else ""
@@ -49,7 +116,15 @@ def processing_card(label: str, query: str, tick: int = 0,
         + f"<blockquote expandable>“{escape(query)}”</blockquote>"
         + f"<p><i>{phase}</i></p>"
     )
-    if live_rows:
+    if table_rows:
+        from autoanime.ui import tgui
+        if answered_line:
+            body += f"<p><i>{escape(answered_line)}</i></p>"
+        body += tgui.table(
+            ["#", "Title", "Sites"],
+            [[rank, title, sites] for rank, title, sites in table_rows],
+            align=["c", "l", "l"], max_col=40)
+    elif live_rows:
         shown = live_rows[:8]
         body += richgram.rich_list([
             f"{icon} <b>{escape(name)}</b>" + (f" — {escape(note)}" if note else "")
@@ -91,15 +166,23 @@ async def run_processing(client, chat_id: int, label: str, query: str,
             if task.done():
                 break
             tick += 1
+            table = None
+            answered = None
             rows = None
             if live_rows_fn is not None:
                 try:
-                    rows = list(live_rows_fn() or [])
+                    data = live_rows_fn() or []
                 except Exception:  # noqa: BLE001
-                    rows = None
+                    data = None
+                if isinstance(data, LiveBoard):
+                    table = data.table_rows()
+                    answered = data.answered_line()
+                else:
+                    rows = list(data or [])
             await panel.update(
                 processing_card(label, query, tick, time.monotonic() - started,
-                                live_rows=rows),
+                                live_rows=rows, table_rows=table,
+                                answered_line=answered),
                 force=True)
         return panel, await task
     except Exception as exc:  # noqa: BLE001

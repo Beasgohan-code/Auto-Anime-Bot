@@ -89,6 +89,18 @@ into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
 - Failure cards do not yet carry a retry *button* (a new callback route +
   job re-enqueue flow); retry today = re-search or `/cancel`-then-restart.
 
+## Grouped live results table (thinking card)
+
+The per-source ⏳/✅ board was replaced (owner direction) by a grouped
+`# / Title / Sites` table that assembles as sources answer:
+`LiveBoard` (thinking.py) groups raw rows by normalised title, ranks
+best-match first (match score, then site count), caps at 8 rows, shows
+up to 3 site names + `+N` extras per title and a `·18` badge for adult
+catalogue hits. Rendered with the display-width-aware monospace table
+from `autoanime/ui/tgui.py` (extracted from Manhua-Bot, GPL-3.0 —
+emoji/CJK safe). An "N of M sites have answered" progress line sits
+above the table. `progress_cb(pid, count, rows)` now carries the rows.
+
 ## Search-stats line on the owner sites card
 
 `anime_sources_card(..., stats_line=)` appends one escaped note line

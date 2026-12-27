@@ -27,6 +27,17 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Grouped live results table phase (owner-specified UI)
+
+- The thinking card's live board is now the owner's mock made real: a
+  grouped `# / Title / Sites` monospace table (ranked best-match first,
+  multi-site lists with `+N`, `·18` adult badge) plus an
+  "N of M sites have answered" line — rendering via the Manhua-Bot
+  `tgui` display-width-aware table renderer, ported to
+  `autoanime/ui/tgui.py` (attribution in LICENSES/NOTICE). `progress_cb`
+  now passes the raw rows `(pid, count, rows)`; LiveBoard groups/ranks
+  them live. Tests: `tests/test_search_ui_live.py` (18).
+
 ## A7 recovery/concurrency suite phase
 
 - Restart-recovery + worker-concurrency regression suite over the real
