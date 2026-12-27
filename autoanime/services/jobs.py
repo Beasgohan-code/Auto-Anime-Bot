@@ -12,6 +12,7 @@ import queue
 import re
 import secrets
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -150,6 +151,45 @@ def _jsonable(value) -> bool:
 
 # Work dirs whose cleanup could not be confirmed (see JobManager._safe_cleanup).
 _PENDING_CLEANUPS: dict[str, dict] = {}
+
+
+def _verify_upload_response(msg) -> tuple[int, str | None]:
+    """Validate a Telegram upload response before it is trusted.
+
+    Returns (message_id, file_id). Raises ValueError when the response is
+    unusable — a quality may never be marked available on an unverifiable
+    upload.
+    """
+    if msg is None:
+        raise ValueError("upload returned no message")
+    mid = int(getattr(msg, "id", 0) or 0)
+    if mid <= 0:
+        raise ValueError("upload response has no message id")
+    fid = None
+    for attr in ("video", "document", "animation", "audio"):
+        media = getattr(msg, attr, None)
+        if media is not None:
+            fid = getattr(media, "file_id", None)
+            break
+    return mid, fid
+
+
+def _uploaded_quality_keys(rows: list[dict]) -> list[str]:
+    """The quality keys that really landed (verified upload + storage row)."""
+    return [r["key"] for r in rows if r.get("ok") and r.get("key")]
+
+
+def _check_disk(workdir: Path, min_mb: int | None = None) -> None:
+    """Refuse to start work when disk space is critically low."""
+    try:
+        free = shutil.disk_usage(workdir).free
+    except Exception:  # noqa: BLE001
+        return
+    need = ((min_mb if min_mb is not None else config.MIN_FREE_MB)) * 1024 * 1024
+    if free < need:
+        raise RuntimeError(
+            f"low disk space: {free / 1048576:.0f} MB free, "
+            f"need {need / 1048576:.0f} MB (MIN_FREE_MB)")
 
 
 class JobManager:
@@ -356,6 +396,7 @@ class JobManager:
 
     async def _execute(self, job: Job) -> None:
         """Run one job in its own task so it can be cancelled in isolation."""
+        job.extra.setdefault("_t0", time.monotonic())
         if job.cancelled:
             # cancelled while still queued — skip the work entirely
             self.stats["cancelled"] += 1
@@ -418,6 +459,33 @@ class JobManager:
                             kb([btn("🏠 Home", "home", style=PRIMARY)]))
         except Exception:  # noqa: BLE001
             pass
+
+    async def _register_upload(self, job: Job, ep_key: str, prof, e: dict,
+                               msg, via: str, store_chat: int) -> dict:
+        """Verify the upload response and persist the storage row.
+
+        The quality only counts as available when BOTH the Telegram
+        response is valid AND the file row write succeeded.
+        """
+        idx = quality_index(prof.key)
+        try:
+            msg_id, fid = _verify_upload_response(msg)
+        except ValueError as exc:
+            return {"label": prof.label, "key": prof.key, "ok": False,
+                    "error": str(exc), "via": via}
+        try:
+            await db_module.db.save_file(ep_key, str(idx), store_chat, msg_id,
+                                         fid, e.get("size") or 0)
+        except Exception as exc:  # noqa: BLE001
+            self.stats["persist_errors"] += 1
+            log.warning("db.save_file failed for %s q%s: %s", ep_key, idx, exc)
+            (job.extra.setdefault("warnings", [])).append(
+                f"{prof.label}: uploaded but not indexed (storage write failed)")
+            return {"label": prof.label, "key": prof.key, "ok": False,
+                    "error": "uploaded but not indexed (storage write failed)",
+                    "via": via}
+        return {"label": prof.label, "key": prof.key, "ok": True,
+                "size": e.get("size") or 0, "via": via}
 
     def _queued_items(self) -> list:
         """Snapshot of jobs still waiting in the queue (best effort)."""
@@ -576,13 +644,28 @@ class JobManager:
     # ------------------------------------------------------------------ render
     @staticmethod
     def _progress_html(job: Job, stage: str, percent: float, rows: list[tuple[str, str]],
-                       note: str | None = None) -> str:
+                       note: str | None = None, *, elapsed: float | None = None) -> str:
         is_video = job.kind in ("tube", "video")
+        t0 = (job.extra or {}).get("_t0")
+        if elapsed is None and isinstance(t0, (int, float)):
+            elapsed = max(0.0, time.monotonic() - t0)
         base_rows = [
             ("🔞 Title" if is_video else "🎬 Title", escape(job.title)),
             ("🎞️ Video" if is_video else "🎞️ Episode",
              escape(job.title) if is_video else f"S{escape(job.season)} • E{escape(job.episode)}"),
+            ("🏷️ Job", f"<code>{escape(str(job.id))}</code>"),
         ]
+        try:
+            pct = float(percent)
+        except (TypeError, ValueError):
+            pct = 0.0
+        if elapsed and 5.0 <= pct <= 95.0:
+            eta = max(1, int(elapsed / pct * (100.0 - pct)))
+            base_rows.append(("⏱️ Elapsed / ETA", f"{int(elapsed)}s • ~{eta}s left"))
+        warnings = (job.extra or {}).get("warnings") or []
+        if warnings:
+            base_rows.append(("⚠️ Warnings",
+                              "<br/>".join(escape(str(w)) for w in warnings[-2:])))
         return progress_card(
             title=job.title, episode="Video" if is_video else job.episode, stage=stage,
             percent=max(0.0, min(100.0, percent)),
@@ -863,6 +946,7 @@ class JobManager:
         meta = probe_media(source_file)
         duration = meta.get("duration") or 0.0
         loop = asyncio.get_running_loop()
+        _check_disk(workdir)
 
         # ---- 1. encode every requested quality -----------------------------
         encoded: list[dict] = []
@@ -904,9 +988,12 @@ class JobManager:
             _drain_enc(enc_q, enc_state)
             res = await enc_future
             if res.get("ok"):
-                encoded.append({"profile": prof, "path": res["path"], "size": res["size"], "ok": True})
+                encoded.append({"profile": prof, "path": res["path"], "size": res["size"],
+                                "ok": True, "meta": res.get("meta", {})})
             else:
                 encoded.append({"profile": prof, "ok": False, "error": res.get("error", "encode failed")})
+                (job.extra.setdefault("warnings", [])).append(
+                    f"{prof.label}: encode failed — {str(res.get('error'))[:60]}")
 
         good = [e for e in encoded if e.get("ok")]
         if not good:
@@ -936,6 +1023,28 @@ class JobManager:
             if not e.get("ok"):
                 file_rows.append({"label": prof.label, "ok": False, "error": e.get("error", "failed")})
                 continue
+            q_idx = quality_index(prof.key)
+            if job.extra.get("recovered"):
+                # crash-safe re-run: skip qualities that already landed intact
+                prior = None
+                try:
+                    prior = await db_module.db.get_file(ep_key, str(q_idx))
+                except Exception:  # noqa: BLE001
+                    prior = None
+                if prior and int(prior.get("message_id") or 0) > 0:
+                    available_indices.append(q_idx)
+                    file_rows.append({"label": prof.label, "key": prof.key, "ok": True,
+                                      "size": int(prior.get("size") or 0),
+                                      "via": "recovered — already stored"})
+                    uploaded_count += 1
+                    continue
+            # durable intent row: a crash mid-upload leaves a message_id=0
+            # marker so the next recovery attempt knows to re-upload
+            try:
+                await db_module.db.save_file(ep_key, str(q_idx), store_chat, 0, None,
+                                             e.get("size") or 0)
+            except Exception:  # noqa: BLE001
+                pass
             up_state["percent"] = 0.0
             caption_short = (
                 f"<b>{escape(job.title)}</b> — S{escape(job.season)} E{escape(job.episode)} "
@@ -948,6 +1057,7 @@ class JobManager:
             async def _session_upload(_path=e["path"], _cap=caption_short):
                 return await user_session.upload_as_user(store_chat, _path, _cap, thumb=thumb)
 
+            via = "user-session" if use_session else "bot"
             if use_session:
                 upload_coro = _session_upload()
             else:
@@ -984,23 +1094,29 @@ class JobManager:
                         )
                         msg = res["messages"][-1]
                         use_session = False
+                        via = "session→bot"
+                        log.info("upload for %s succeeded via bot fallback", prof.key)
                     except Exception as exc2:  # noqa: BLE001
                         log.warning("upload failed for %s: %s", prof.key, exc2)
-                        file_rows.append({"label": prof.label, "ok": False, "error": str(exc2)[:80]})
+                        file_rows.append({"label": prof.label, "ok": False,
+                                          "error": str(exc2)[:80], "via": "session→bot"})
+                        (job.extra.setdefault("warnings", [])).append(
+                            f"{prof.label}: upload failed — {str(exc2)[:60]}")
                         continue
                 else:
                     log.warning("upload failed for %s: %s", prof.key, exc)
-                    file_rows.append({"label": prof.label, "ok": False, "error": str(exc)[:80]})
+                    file_rows.append({"label": prof.label, "ok": False,
+                                      "error": str(exc)[:80], "via": via})
+                    (job.extra.setdefault("warnings", [])).append(
+                        f"{prof.label}: upload failed — {str(exc)[:60]}")
                     continue
-            msg_id = int(getattr(msg, "id", 0) or 0)
+            row = await self._register_upload(job, ep_key, prof, e, msg, via, store_chat)
+            if not row.get("ok"):
+                file_rows.append(row)
+                continue
             uploaded_count += 1
-            idx = quality_index(prof.key)
-            try:
-                await db.save_file(ep_key, str(idx), store_chat, msg_id, file_id_of(msg), e["size"])
-            except Exception as exc:  # noqa: BLE001
-                log.warning("db.save_file failed: %s", exc)
-            available_indices.append(idx)
-            file_rows.append({"label": prof.label, "ok": True, "size": e["size"]})
+            available_indices.append(quality_index(prof.key))
+            file_rows.append(row)
 
         # ---- 3b. original (OG_UPLOAD, AutoAnimeBot) ----------------------------
         extra_buttons: list[tuple[str, str]] = []
@@ -1014,7 +1130,9 @@ class JobManager:
                     client, store_chat, og_path, og_caption, as_document=True,
                     disable_notification=(store_chat != job.chat_id),
                 )
-                og_msg = og_res["messages"][-1]
+                og_msg = og_res["messages"][-1] if og_res.get("messages") else None
+                if og_msg is None or int(getattr(og_msg, "id", 0) or 0) <= 0:
+                    raise RuntimeError("OG upload returned no message")
                 og_size = og_path.stat().st_size
                 await db.save_file(ep_key, "og", store_chat, og_msg.id, file_id_of(og_msg), og_size)
                 file_rows.append({"label": "Original", "ok": True, "size": og_size})
@@ -1101,7 +1219,21 @@ class JobManager:
             except Exception as exc:  # noqa: BLE001
                 log.warning("main channel post failed: %s", exc)
 
-        await db.mark_uploaded(ep_key, job.title, job.season, job.episode, ",".join(p.key for p in profiles))
+        try:
+            await db.mark_uploaded(ep_key, job.title, job.season, job.episode,
+                                   ",".join(_uploaded_quality_keys(file_rows)))
+        except Exception as exc:  # noqa: BLE001
+            self.stats["persist_errors"] += 1
+            log.warning("mark_uploaded failed for %s: %s", ep_key, exc)
+            (job.extra.setdefault("warnings", [])).append(
+                "completion state not recorded (storage write failed)")
+            try:
+                from autoanime.services.errorlog import report_error
+                await report_error("Completion state not recorded", exc,
+                                   context={"Ep key": ep_key, "Job id": job.id,
+                                            "Note": "files delivered but uploads table not updated"})
+            except Exception:  # noqa: BLE001
+                pass
         summary = " · ".join(
             f"{f['label']}: {human_size(f.get('size'))}" for f in file_rows if f.get("ok")
         )
@@ -1132,6 +1264,7 @@ class JobManager:
         workdir = config.DOWNLOAD_DIR / f"job_{job.id}"
         workdir.mkdir(parents=True, exist_ok=True)
         try:
+            _check_disk(workdir)
             # fill in synopsis / score from AniList if the caller did not
             if not job.synopsis and job.kind != "tube":
                 try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -121,20 +122,37 @@ async def send_card(client, chat_id: int, html: str, reply_markup=None,
             return None
 
 
-async def edit_card(client, chat_id: int, message_id: int, html: str, reply_markup=None) -> None:
-    """Edit a rich/HTML card in place. Never raises."""
+async def edit_card(client, chat_id: int, message_id: int, html: str, reply_markup=None) -> bool:
+    """Edit a rich/HTML card in place. Never raises.
+
+    Returns True when an edit actually landed, so callers (LivePanel) can
+    recover from dead panels and lost transitions.
+    """
     html = _premium(html)
     try:
         await rich_edit(client, chat_id=chat_id, message_id=message_id,
                         html_text=html, reply_markup=reply_markup)
+        return True
     except Exception as exc:  # noqa: BLE001
+        wait = getattr(exc, "value", None)
+        if type(exc).__name__ == "FloodWait" and isinstance(wait, (int, float)) \
+                and 0 < wait <= 30:
+            try:
+                await asyncio.sleep(wait)
+                await rich_edit(client, chat_id=chat_id, message_id=message_id,
+                                html_text=html, reply_markup=reply_markup)
+                return True
+            except Exception:  # noqa: BLE001
+                pass
         log.debug("edit_card failed: %s", exc)
         try:
             await rich_edit(client, chat_id=chat_id, message_id=message_id,
                             html_text=_classic(html),
                             reply_markup=_plain_markup(reply_markup))
+            return True
         except Exception as exc2:  # noqa: BLE001
             log.debug("edit_card fallback failed: %s", exc2)
+            return False
 
 
 async def answer_cb(callback, text: str | None = None, alert: bool = False) -> None:
@@ -158,6 +176,7 @@ class LivePanel:
         self.min_interval = min_interval
         self._last_at = 0.0
         self._last_html = ""
+        self._recreates = 0
 
     async def start(self, html: str | None = None, reply_markup=None):
         if html:
@@ -185,7 +204,20 @@ class LivePanel:
         if self.message_id is None:
             await self.start(html, reply_markup)
             return
-        await edit_card(self.client, self.chat_id, self.message_id, html, self.reply_markup)
+        ok = await edit_card(self.client, self.chat_id, self.message_id, html, self.reply_markup)
+        if not ok:
+            # the panel message is gone or permanently uneditable — move the
+            # panel to a fresh message instead of going dark
+            if self._recreates < 2:
+                self._recreates += 1
+                try:
+                    await self.start(html, reply_markup)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            # recreate failed / exhausted: allow the next update to retry
+            # this exact content so a stage transition is never lost
+            self._last_html = ""
 
     async def finish(self, html: str | None = None, reply_markup=None) -> None:
         await self.update(html or self.html, force=True, reply_markup=reply_markup)

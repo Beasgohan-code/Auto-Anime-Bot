@@ -269,6 +269,52 @@ _TIME_RE = re.compile(r"out_time=(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)")
 _SPEED_RE = re.compile(r"speed=\s*([\d.]+x)")
 
 
+def validate_encode_output(output_path: str | Path, profile: QualityProfile | None = None,
+                           *, probe: dict | None = None,
+                           source_duration: float | None = None,
+                           source_height: int | None = None) -> dict:
+    """Verify an encoded file is a real, complete output — not just exit 0.
+
+    Checks size, duration, the presence of a video stream, the actual
+    resolution against the profile (±2 px for odd-height padding) and
+    truncation against the source duration.  Returns {ok, meta, error?}.
+    """
+    output_path = Path(output_path)
+    meta = probe if probe is not None else probe_media(output_path)
+    try:
+        size = output_path.stat().st_size
+    except OSError as exc:
+        return {"ok": False, "error": f"output missing: {exc}", "meta": meta}
+    if size < 1024:
+        return {"ok": False, "error": f"output too small ({size} B)", "meta": meta}
+    duration = float(meta.get("duration") or 0.0)
+    if duration <= 0.2:
+        return {"ok": False, "error": "output has no duration (corrupt?)", "meta": meta}
+    if not meta.get("vcodec"):
+        return {"ok": False, "error": "output has no video stream", "meta": meta}
+    if profile is not None:
+        height = int(meta.get("height") or 0)
+        if height <= 0:
+            return {"ok": False, "error": "output has no video resolution", "meta": meta}
+        # The scale filter never upscales (min(ih, height)), so a smaller
+        # output is expected when the SOURCE is smaller than the profile.
+        if height > profile.height + 2:
+            return {"ok": False,
+                    "error": f"output resolution {height}p exceeds requested {profile.height}p",
+                    "meta": meta}
+        if (source_height and source_height > profile.height + 2
+                and height < profile.height - 2):
+            return {"ok": False,
+                    "error": f"failed to downscale: {height}p output from {source_height}p source "
+                             f"for {profile.height}p profile",
+                    "meta": meta}
+    if source_duration and source_duration > 0 and duration < source_duration * 0.5:
+        return {"ok": False,
+                "error": f"output truncated ({duration:.0f}s of {source_duration:.0f}s)",
+                "meta": meta}
+    return {"ok": True, "meta": meta}
+
+
 def encode_video(input_path: str | Path, output_path: str | Path,
                  profile: QualityProfile, *, title: str | None = None,
                  duration: float | None = None,
@@ -343,9 +389,21 @@ def encode_video(input_path: str | Path, output_path: str | Path,
                 pass
         return {"ok": False, "error": err or f"ffmpeg exit {proc.returncode}"}
 
+    # the process exiting 0 is NOT success: verify the actual output
+    check = validate_encode_output(output_path, profile, source_duration=duration,
+                                   source_height=meta.get("height"))
+    if not check.get("ok"):
+        try:
+            output_path.unlink()
+        except OSError:
+            pass
+        return {"ok": False, "error": check.get("error", "output validation failed"),
+                "meta": check.get("meta", {})}
+
     if progress_cb:
         progress_cb(100.0, speed)
-    return {"ok": True, "path": str(output_path), "size": output_path.stat().st_size}
+    return {"ok": True, "path": str(output_path), "size": output_path.stat().st_size,
+            "meta": check.get("meta", {})}
 
 
 # ---------------------------------------------------------------------------

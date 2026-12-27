@@ -102,6 +102,7 @@ FFMPEG_PRESET = _get("FFMPEG_PRESET", "")        # empty = per-profile default
 ENCODE_TIMEOUT = _int("ENCODE_TIMEOUT", 3600 * 2)
 KEEP_SOURCE_AFTER_ENCODE = _bool("KEEP_SOURCE_AFTER_ENCODE", False)
 CLEANUP_WAIT_SECS = _int("CLEANUP_WAIT_SECS", 180)
+MIN_FREE_MB = _int("MIN_FREE_MB", 512)
 
 # Upload behaviour
 BUTTON_UPLOAD = _bool("BUTTON_UPLOAD", True)

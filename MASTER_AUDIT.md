@@ -77,6 +77,70 @@ retry-after-finish, keep-source, process scoping).
 Still open in this area: duplicate-safe crash recovery (per-quality durable
 upload state) — planned with the Phase 2 upload-verification work.
 
+## Phase 2 — Download/upload pipeline (implemented)
+
+### Encoding output validation
+
+`encode_video` no longer treats ffmpeg exit 0 as success: the output is
+probed (`probe_media`, ffprobe-or-ffmpeg fallback) and
+`validate_encode_output` checks size, duration, the presence of a video
+stream, the resolution against the profile (±2 px odd-height padding,
+respecting the scale filter's never-upscale policy `min(ih, height)`) and
+truncation against the source duration. Invalid outputs are deleted and the
+quality is marked failed with the reason — successful qualities are never
+corrupted by a failed sibling. The probed output meta (codec/resolution)
+rides along in the result. Tests: `tests/test_encode_validation.py`
+(12, incl. a real-ffmpeg encode integration test that skips when the
+binary is unavailable).
+
+### Upload verification + publishing consistency
+
+`_verify_upload_response()` validates every Telegram upload response
+(message must exist and carry an id) before it is trusted;
+`JobManager._register_upload()` marks a quality available **only** when
+both the response is valid AND `db.save_file` succeeded — a storage write
+failure now means the quality is *not* added to the deep-link card, is
+shown as a failed row ("uploaded but not indexed"), increments
+`stats["persist_errors"]` and appends a card warning. The completion
+record `db.mark_uploaded` now lists **only** the qualities that really
+landed (was: every requested profile) and its own failure is reported to
+the owner instead of silently swallowed. OG upload responses are validated
+the same way. Which upload path succeeded is recorded per quality
+(`via`: bot / user-session / session→bot). Tests:
+`tests/test_upload_verification.py` (11).
+
+### Duplicate-safe recovery (idempotent uploads)
+
+Each quality gets a durable intent row (`message_id=0`) before upload; a
+recovered re-run skips any quality whose row already carries a real
+message id — so a crash after upload no longer produces duplicate channel
+files or double publishing.
+
+### Progress model + LivePanel robustness
+
+The shared progress card now always shows the job id, elapsed time and an
+ETA whenever the overall percent is between 5–95 (no fake precision at the
+edges), plus up to two warning lines (`job.extra["warnings"]` — encode
+failures, upload failures, storage failures). `edit_card` returns success
+and respects Telegram `FloodWait` (waits ≤30 s and retries once);
+`LivePanel` detects dead edits (deleted panel message) and moves itself to
+a fresh message (max 2 recreates), and a failed edit's content is retried
+on the next update so a stage transition is never lost. Cancellation
+during a pending update still propagates untouched. Tests:
+`tests/test_livepanel.py` (8).
+
+### Disk safety
+
+`_check_disk` (config `MIN_FREE_MB`, default 512) runs before download and
+again before encoding; jobs fail fast with a clear error instead of
+filling the disk. Tests cover low/high/error paths.
+
+Still open in Phase 2's scope: per-quality `Range` resume inside the
+engines (engines already resume via aria2 `--continue`), and live provider
+verification remains impossible in the sandbox (no egress to the anime
+sites — E2E live stages report SKIP; no live upload verification was
+performed or claimed).
+
 ## A2 / A5 — skipped phase (owner direction)
 
 `_fetchable_url()` still validates scheme+netloc only, and `/selftest`,
