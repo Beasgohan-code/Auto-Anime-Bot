@@ -29,12 +29,25 @@ shell = _shell
 
 
 # ---------------------------------------------------------------- home / help
+def _poster_style_count() -> int:
+    """The REAL number of poster styles — never a hard-coded claim."""
+    try:
+        import dataset
+        return len(dataset.POSTERS)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def home_card(name: str, user_name: str, stats: dict) -> str:
+    sites = int(stats.get("anime_sites", 0) or 0)
+    qualities = len(QUALITIES)
+    styles = _poster_style_count()
     body = (
         f"<p>Hey <b>{escape(user_name)}</b> 👋 — welcome to <b>{escape(name)}</b>.</p>"
-        "<blockquote expandable>Search anime across <b>146 sites</b>, download "
-        "manhua as PDF/CBZ, grab <b>5 qualities</b> of every episode, make "
-        "posters in 14 styles, and auto-post new episodes to your channel.</blockquote>"
+        "<blockquote expandable>Search anime across <b>{sites} sites</b>, download "
+        "manhua as PDF/CBZ, grab <b>{qualities} qualities</b> of every episode, make "
+        "posters in {styles} styles, and auto-post new episodes to your "
+        "channel.</blockquote>".format(sites=sites, qualities=qualities, styles=styles)
         + rich_kv_table([
             ("🎬 Anime sources", str(stats.get("anime_sources", 0))),
             ("🏙️ Anime sites", str(stats.get("anime_sites", 0))),
@@ -47,8 +60,8 @@ def home_card(name: str, user_name: str, stats: dict) -> str:
         + rich_details("✨ What can I do?", rich_list([
             "<b>Anime</b> — send any anime name or use /anime",
             "<b>Manhua</b> — /manga &lt;name&gt; (PDF / CBZ)",
-            "<b>Tube</b> — /tube &lt;name|url&gt; (yt-dlp + 5 qualities)",
-            "<b>Posters</b> — /poster &lt;name&gt; (14 styles)",
+            f"<b>Tube</b> — /tube &lt;name|url&gt; (yt-dlp + {qualities} qualities)",
+            f"<b>Posters</b> — /poster &lt;name&gt; ({styles} styles)",
             "<b>Schedule</b> — /ongoing (today's releases, IST)",
             "<b>Auto upload</b> — /track &lt;title&gt; or let the tracker work",
             "<b>Favorites &amp; ranges</b> — ❤ on a series, then download E1–E12 or all",
@@ -98,6 +111,14 @@ def search_header(query: str, count: int, providers: int, sites: int | None = No
     ]
     if sites is not None:
         rows.append(("🏙️ Anime sites", str(sites)))
+    if count <= 0:
+        body = (
+            f"<p>No matches for <b>“{escape(query)}”</b> across {providers} source(s).</p>"
+            + rich_kv_table(rows)
+            + rich_note("Try the original Japanese title, fewer words, "
+                        "or check the spelling.", expandable=False)
+        )
+        return _shell("🔍 Anime search", body)
     body = (
         f"<p>Results for <b>“{escape(query)}”</b> — best matches first.</p>"
         + rich_kv_table(rows)
@@ -433,6 +454,30 @@ def series_header(title: str, source: str, ep_count: int, meta: dict | None = No
 
 def prompt_card(title: str, body: str) -> str:
     return _shell(title, f"<p>{body}</p>" + rich_note("Send the text in this chat.", expandable=False))
+
+
+def status_line(ok: bool, text: str) -> str:
+    """One consistent status indicator row (🟢 / 🔴 + escaped text)."""
+    dot = "🟢" if ok else "🔴"
+    return f"<p>{dot} {escape(text)}</p>"
+
+
+def error_card(title: str, message: str, *, hint: str | None = None,
+               footer: str | None = None) -> str:
+    """The one consistent failure card: clear status, reason, next step."""
+    body = f"<p>{escape(message)}</p>"
+    if hint:
+        body += rich_note(escape(hint), expandable=False)
+    return _shell(f"❌ {escape(title)}", body, footer)
+
+
+def empty_state_card(title: str, what: str, hint: str | None = None,
+                     footer: str | None = None) -> str:
+    """The one consistent empty state: what is missing, how to fix it."""
+    body = f"<p>{escape(what)}</p>"
+    if hint:
+        body += rich_note(escape(hint), expandable=False)
+    return _shell(f"✦ {escape(title)}", body, footer)
 
 
 def simple_card(title: str, body: str, footer: str | None = None) -> str:

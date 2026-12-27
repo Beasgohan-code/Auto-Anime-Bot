@@ -183,6 +183,36 @@ pretending success.
 stays as the last line. Concurrency (semaphore 6) and disk spooling were
 already in place and are now regression-covered.
 
+## Phase 5 — Rich UI shared layer (implemented, improve-only)
+
+### Registry-truthful counts
+
+`home_card` claimed "146 sites / 5 qualities / 14 styles" as literal
+strings. All three now come from the live registries
+(`stats["anime_sites"]` via `arena_site_count()`, `len(QUALITIES)`,
+`len(dataset.POSTERS)`); a registry change can no longer leave the home
+card lying. Tests assert the computed numbers and that the hard-coded
+"146 sites" string is gone.
+
+### One shared component layer
+
+All remaining inline `<h3>` job cards were moved onto the shared
+`cards.py` builders (no behavior removed): job-failed, job-cancelled,
+user-session-needed, uploaded-log, chapter-sent (tracker's "New episode
+found" too). New shared components (additions only):
+`error_card(title, message, hint=)` — consistent ❌ card with a next-step
+hint (the job-failure card now tells the user their other jobs were not
+affected); `empty_state_card(title, what, hint)`; `status_line(ok, text)`
+for 🟢/🔴 indicators. Search results with zero matches now render a
+helpful empty state ("Try the original Japanese title, fewer words…")
+instead of an empty results table.
+
+Escaping is uniform: user/episode/query strings pass through `escape()`
+at every new call site (tests cover `<script>`-style payloads). All cards
+still render via richgram's native rich message with the classic-HTML
+fallback in `send_card`/`edit_card` untouched. Tests:
+`tests/test_ui_cards.py` (10).
+
 ## A2 / A5 — skipped phase (owner direction)
 
 `_fetchable_url()` still validates scheme+netloc only, and `/selftest`,

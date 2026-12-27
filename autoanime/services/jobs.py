@@ -25,7 +25,7 @@ from autoanime.services.encoder import (
     active_qualities, encode_video, get_profile, make_thumbnail,
     probe_media, quality_index,
 )
-from autoanime.ui.cards import done_card, progress_card
+from autoanime.ui.cards import done_card, error_card, progress_card, simple_card
 from autoanime.ui.keys import btn, kb, DANGER, PRIMARY, SUCCESS
 from autoanime.ui.send import LivePanel, send_card
 from autoanime.ui.templates import (
@@ -49,12 +49,11 @@ def _engine_label(name: str | None) -> str:
 
 
 def cards_simple_warning(detail: str) -> str:
-    return (
-        "<h3>⚠️ User session needed</h3>"
+    return simple_card(
+        "⚠️ User session needed",
         f"<p>{detail}</p>"
         "<p>Falling back to the main channel for this job. "
-        "Add <code>SESSION</code> to enable mapped/separate channel uploads.</p>"
-    )
+        "Add <code>SESSION</code> to enable mapped/separate channel uploads.</p>")
 
 
 @dataclass
@@ -451,10 +450,12 @@ class JobManager:
         if not self.client:
             return
         try:
-            text = (f"<h3>⏹️ Job cancelled</h3>"
-                    f"<p><b>{escape(job.title)}</b>"
-                    + (f" — Episode {escape(job.episode)}" if job.kind != "manga" else "")
-                    + "</p><p>The job was stopped. Other queued jobs were not affected.</p>")
+            label = job.title + (
+                f" — Episode {job.episode}" if job.kind != "manga" else "")
+            text = simple_card(
+                "⏹️ Job cancelled",
+                f"<p><b>{escape(label)}</b></p>"
+                "<p>The job was stopped. Other queued jobs were not affected.</p>")
             await send_card(self.client, job.chat_id, text,
                             kb([btn("🏠 Home", "home", style=PRIMARY)]))
         except Exception:  # noqa: BLE001
@@ -548,8 +549,12 @@ class JobManager:
 
     async def _fail(self, job: Job, error: str) -> None:
         text = (
-            f"<h3>❌ Job failed</h3><p><b>{escape(job.title)}</b> — Episode {escape(job.episode)}</p>"
-            f"<blockquote>{escape(error[:400])}</blockquote>"
+            error_card(
+                "Job failed",
+                f"{job.title} — Episode {job.episode}",
+                hint="Tap 🏠 and search again — the source may be temporarily "
+                     "unavailable. Your other jobs were not affected.")
+            + f"<blockquote>{escape(error[:400])}</blockquote>"
         )
         if self.client:
             await send_card(self.client, job.chat_id, text,
@@ -1238,10 +1243,10 @@ class JobManager:
             f"{f['label']}: {human_size(f.get('size'))}" for f in file_rows if f.get("ok")
         )
         engine_line = f"engine: {_engine_label(job.extra.get('engine'))}"
-        log_html = (
-            f"<h3>✅ Uploaded</h3><p><b>{escape(job.title)}</b> — S{escape(job.season)} E{escape(job.episode)}</p>"
-            f"<blockquote>{escape(summary)}<br/>{escape(engine_line)}</blockquote>"
-        )
+        log_html = simple_card(
+            "✅ Uploaded",
+            f"<p><b>{escape(job.title)}</b> — S{escape(job.season)} E{escape(job.episode)}</p>"
+            f"<blockquote>{escape(summary)}<br/>{escape(engine_line)}</blockquote>")
         log_targets = []
         if config.LOG_CHANNEL and int(config.LOG_CHANNEL) not in (int(job.chat_id), int(store_chat or 0)):
             log_targets.append(config.LOG_CHANNEL)
@@ -1412,8 +1417,12 @@ class JobManager:
                 raise RuntimeError("chapter upload returned no verifiable message")
 
             await panel.finish(
-                f"<h3>✅ Chapter sent</h3><p><b>{escape(title)}</b> — {escape(chapter_title)}</p>"
-                + f"<blockquote>{escape(fmt.upper())} • {res.get('pages')} pages • {human_size(res.get('size'))}</blockquote>",
+                simple_card(
+                    "✅ Chapter sent",
+                    f"<p><b>{escape(title)}</b> — {escape(chapter_title)}</p>"
+                    + f"<blockquote>{escape(fmt.upper())} • {res.get('pages')} pages"
+                    + (f" ({res.get('skipped')} skipped)" if res.get("skipped") else "")
+                    + f" • {human_size(res.get('size'))}</blockquote>"),
                 reply_markup=buttons,
             )
             if config.LOG_CHANNEL and int(config.LOG_CHANNEL) != int(job.chat_id):
