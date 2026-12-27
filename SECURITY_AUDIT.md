@@ -83,6 +83,16 @@ monitors unaffected), valid tokens get the full snapshot, wrong tokens
 get 401. Token comparison is constant-time; request logs redact
 `token=`. Tests: `tests/test_diagnostics_auth.py` (9).
 
+## Secret scrubbing in error reports (implemented)
+
+`errorlog._scrub()` redacts credential-shaped substrings from every
+owner error card — exception text, tracebacks and context values:
+Telegram bot tokens (`\d+:[token]`), `KEY=value` secrets (BOT_TOKEN,
+API_HASH, API_ID, DATABASE_URL, SESSION, PASSWORD, TOKEN, SECRET,
+API_KEY, AUTH_TOKEN), and 40+ char base64-ish runs (session strings).
+Normal text, URLs and short ids pass through untouched. Tests:
+`tests/test_secret_scrub.py` (7).
+
 ## Test coverage (security-relevant)
 
 - `tests/test_command_audit.py` — server-side admin/owner enforcement,

@@ -24,6 +24,39 @@ DEDUPE_TTL = 120.0
 #: Never send more than this many reports per minute.
 RATE_LIMIT = 20
 
+# ---------------------------------------------------------------- scrubbing
+# Error cards leave the process — anything credential-shaped in the
+# detail/traceback/context is redacted first (audit: sanitize errorlogs).
+_BOT_TOKEN_RE = None
+_KV_SECRET_RE = None
+_LONG_RUN_RE = None
+
+
+def _compiled():
+    global _BOT_TOKEN_RE, _KV_SECRET_RE, _LONG_RUN_RE
+    if _BOT_TOKEN_RE is None:
+        import re
+        _BOT_TOKEN_RE = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b")
+        _KV_SECRET_RE = re.compile(
+            r"\b(BOT_TOKEN|API_HASH|API_ID|DATABASE_URL|SESSION_STRING|SESSION|"
+            r"PASSWORD|PASSWD|TOKEN|SECRET|API_KEY|AUTH_TOKEN)\s*[=:]\s*[^\s&'\"<>]+",
+            re.IGNORECASE)
+        _LONG_RUN_RE = re.compile(
+            r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{40,}(?![A-Za-z0-9+/=_-])")
+    return _BOT_TOKEN_RE, _KV_SECRET_RE, _LONG_RUN_RE
+
+
+def _scrub(text: str) -> str:
+    """Redact credential-shaped substrings from error text/tracebacks."""
+    if not text:
+        return text
+    bot_re, kv_re, run_re = _compiled()
+    text = bot_re.sub("[redacted-token]", text)
+    text = kv_re.sub(lambda m: f"{m.group(1)}=[redacted]", text)
+    text = run_re.sub("[redacted]", text)
+    return text
+
+
 _recent: dict[str, float] = {}
 _window: list[float] = []
 _lock = asyncio.Lock()
@@ -42,7 +75,7 @@ def _card(title: str, detail: str, *, context: dict | None = None,
     rows = []
     for k, v in (context or {}).items():
         if v not in (None, "", "None"):
-            rows.append((str(k), str(v)))
+            rows.append((str(k), _scrub(str(v))))
     body = (
         f"<p><mark>{escape(title)}</mark></p>"
         f"<blockquote expandable>{escape(detail[:900])}</blockquote>"
@@ -63,8 +96,8 @@ def _format_detail(detail) -> tuple[str, str]:
     if isinstance(detail, BaseException):
         trace = "".join(traceback.format_exception(
             type(detail), detail, detail.__traceback__))
-        return f"{type(detail).__name__}: {detail}", trace
-    return str(detail or ""), ""
+        return _scrub(f"{type(detail).__name__}: {detail}"), _scrub(trace)
+    return _scrub(str(detail or "")), ""
 
 
 async def report_error(title: str, detail, *, context: dict | None = None,

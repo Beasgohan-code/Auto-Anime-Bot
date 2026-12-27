@@ -27,6 +27,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Secret-scrubbing phase
+
+- `errorlog._scrub()` redacts bot tokens / KEY=value secrets / long
+  session-string runs from exception text, tracebacks and context
+  values before any owner error card leaves the process. Tests:
+  `tests/test_secret_scrub.py` (7).
+
 ## A5 diagnostics auth phase
 
 - Keepalive `/health` `/ready` `/selftest`: redacted summary for
