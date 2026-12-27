@@ -97,6 +97,7 @@ ARIA2_SECRET = _get("ARIA2_SECRET", "")                     # aria2 --rpc-secret
 ARIA2_MAX_CONN = _int("ARIA2_MAX_CONN", 16)                # split connections for aria2
 DOWNLOAD_ENGINES = _get("DOWNLOAD_ENGINES", "")             # optional preferred order, e.g. "aria2_cli,http"
 FFMPEG_THREADS = _int("FFMPEG_THREADS", 0)      # 0 = ffmpeg decides
+ENCODE_CONCURRENCY = _int("ENCODE_CONCURRENCY", 2)  # qualities encoded in parallel (1 = sequential)
 CRF_OFFSET = _int("CRF_OFFSET", 0)              # + raises CRF (smaller files)
 FFMPEG_PRESET = _get("FFMPEG_PRESET", "")        # empty = per-profile default
 ENCODE_TIMEOUT = _int("ENCODE_TIMEOUT", 3600 * 2)

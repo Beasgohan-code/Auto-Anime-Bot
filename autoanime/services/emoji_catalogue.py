@@ -215,6 +215,26 @@ SUBSTITUTES: dict[str, str] = {
 EXCLUDED: dict[str, str] = {
     '▰': 'progress-bar fill segment (block drawing, not an emoji)',
     '▱': 'progress-bar empty segment (block drawing, not an emoji)',
+    '█': 'engine-bar full segment (block drawing, not an emoji)',
+    '▒': 'engine-bar partial segment (block drawing, not an emoji)',
+    '░': 'engine-bar empty segment (block drawing, not an emoji)',
+    '▸': 'task-line marker (geometric shape, not an emoji)',
+    '◈': 'system-strip marker (geometric shape, not an emoji)',
+    '◐': 'quality-in-progress marker (geometric shape, not an emoji)',
+    '◌': 'quality-waiting marker (dotted circle, not an emoji)',
+    '●': 'load-level dot (geometric shape, not an emoji)',
+    '○': 'load-level dot (geometric shape, not an emoji)',
+    '✕': 'failed-quality marker (multiplication x, not an emoji)',
+    '⠋': 'braille spinner frame (not an emoji)',
+    '⠙': 'braille spinner frame (not an emoji)',
+    '⠹': 'braille spinner frame (not an emoji)',
+    '⠸': 'braille spinner frame (not an emoji)',
+    '⠼': 'braille spinner frame (not an emoji)',
+    '⠴': 'braille spinner frame (not an emoji)',
+    '⠦': 'braille spinner frame (not an emoji)',
+    '⠧': 'braille spinner frame (not an emoji)',
+    '⠇': 'braille spinner frame (not an emoji)',
+    '⠏': 'braille spinner frame (not an emoji)',
 }
 
 

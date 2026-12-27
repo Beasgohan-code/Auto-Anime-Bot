@@ -250,6 +250,8 @@ def _runtime_resources() -> dict[str, int | float] | None:
             "cpu_percent": round(float(psutil.cpu_percent(interval=None)), 1),
             "cpu_cores": int(psutil.cpu_count(logical=True) or 1),
             "mem_percent": round(float(memory.percent), 1),
+            "mem_used_gb": round((memory.total - memory.available) / 1073741824, 1),
+            "mem_total_gb": round(memory.total / 1073741824, 1),
             "rss_mb": round(int(rss_bytes) / 1048576, 1),
             "disk_free_gb": round(int(disk.free) / 1073741824, 2),
         }

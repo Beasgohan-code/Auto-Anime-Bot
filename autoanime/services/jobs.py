@@ -25,14 +25,14 @@ from autoanime.services.encoder import (
     active_qualities, encode_video, get_profile, make_thumbnail,
     probe_media, quality_index,
 )
-from autoanime.ui.cards import done_card, error_card, progress_card, simple_card
+from autoanime.ui.cards import done_card, error_card, progress_card, simple_card, encode_engine_card
 from autoanime.ui.keys import btn, kb, DANGER, PRIMARY, SUCCESS
 from autoanime.ui.send import LivePanel, send_card
 from autoanime.ui.templates import (
     DIVIDER, episode_caption, episode_card_buttons, make_ep_key,
 )
 from autoanime.utils.formatting import (
-    escape, human_size, human_time, progress_bar, sanitize_filename, truncate,
+    escape, fmt_eta, human_size, human_time, progress_bar, sanitize_filename, truncate,
 )
 
 log = logging.getLogger("autoanime.jobs")
@@ -990,6 +990,195 @@ class JobManager:
         }
 
     # ------------------------------------------------------------- publish
+    def _engine_rows(self, job: Job, enc_states: dict, profiles: list,
+                     done: int, total: int) -> list[dict]:
+        """Per-quality rows for the encode engine card (profiles order)."""
+        rows = []
+        for prof in profiles:
+            st = enc_states.get(prof.key) or {}
+            res = st.get("result")
+            if res is not None:
+                rows.append({"stage": "done" if res.get("ok") else "failed",
+                             "label": prof.label,
+                             **({} if res.get("ok") else {"error": res.get("error", "encode failed")}),
+                             **({"size": res.get("size")} if res.get("ok") else {})})
+                continue
+            if not st.get("started"):
+                rows.append({"stage": "wait", "label": prof.label})
+                continue
+            pct = float(st.get("percent") or 0.0)
+            t0 = st.get("t0")
+            elapsed_q = max(0.001, time.monotonic() - t0) if t0 else 0.0
+            eta = None
+            if pct > 2.0:
+                eta = fmt_eta(elapsed_q / pct * (100.0 - pct))
+            speed_kbs = st.get("speed_kbs")
+            rows.append({"stage": "Enc", "label": prof.label, "percent": pct,
+                         "speed": (f"{speed_kbs:.2f} KB/s" if speed_kbs else "—"),
+                         "speedup": st.get("speed"), "eta": eta,
+                         "bytes_done": st.get("bytes_done"),
+                         "bytes_total": st.get("bytes_total")})
+        return rows
+
+    def _encode_engine_html(self, job: Job, enc_states: dict, profiles: list,
+                            *, overall: float, tick: int, up_rows: list | None = None,
+                            up_active: int = 0, uploaded: list | None = None) -> str:
+        """Render the LIVE ENCODE ENGINE card for the current phase."""
+        total = len(profiles)
+        done = sum(1 for st in enc_states.values() if isinstance(st.get("result"), dict))
+        rows = self._engine_rows(job, enc_states, profiles, done, total)
+        rows.extend(up_rows or [])
+        t0 = (job.extra or {}).get("_t0")
+        elapsed = max(0.0, time.monotonic() - t0) if isinstance(t0, (int, float)) else None
+        enc_active = sum(1 for st in enc_states.values()
+                         if st.get("started") and not isinstance(st.get("result"), dict))
+        system = None
+        try:
+            from autoanime.services import keepalive
+            system = keepalive._runtime_resources()
+        except Exception:  # noqa: BLE001
+            system = None
+        return encode_engine_card(
+            title=job.title, task_id=str(job.id), elapsed=elapsed or 0.0,
+            done=done, total=total, overall=max(0.0, min(100.0, overall)),
+            rows=rows, enc_active=enc_active, up_active=up_active,
+            system=system, tick=tick,
+        )
+
+    def _upload_engine_html(self, job: Job, encoded: list[dict],
+                            current_key: str, up_state: dict,
+                            up_done: dict, tick: int) -> str:
+        """Engine card for the upload phase: Uploaded/Up/waiting rows."""
+        good = [e for e in encoded if e.get("ok")]
+        rows = []
+        for e in encoded:
+            prof = e["profile"]
+            if not e.get("ok"):
+                rows.append({"stage": "failed", "label": prof.label,
+                             "error": e.get("error", "failed")})
+            elif prof.key in up_done:
+                rows.append({"stage": "done", "label": prof.label,
+                             "size": up_done[prof.key]})
+            elif prof.key == current_key:
+                pct = float(up_state.get("percent") or 0.0)
+                size = int(e.get("size") or 0)
+                rows.append({"stage": "Up", "label": prof.label, "percent": pct,
+                             "speed": "—",
+                             "bytes_done": int(size * pct / 100.0),
+                             "bytes_total": size})
+            else:
+                rows.append({"stage": "wait", "label": prof.label})
+        overall = 0.0
+        if good:
+            current_pct = float(up_state.get("percent") or 0.0) \
+                if current_key and any(e["profile"].key == current_key for e in good) else 0.0
+            overall = (len(up_done) + current_pct / 100.0) / len(good) * 100.0
+        t0 = (job.extra or {}).get("_t0")
+        elapsed = max(0.0, time.monotonic() - t0) if isinstance(t0, (int, float)) else 0.0
+        system = None
+        try:
+            from autoanime.services import keepalive
+            system = keepalive._runtime_resources()
+        except Exception:  # noqa: BLE001
+            system = None
+        return encode_engine_card(
+            title=job.title, task_id=str(job.id), elapsed=elapsed,
+            done=len(up_done), total=len(good) or 1,
+            overall=max(0.0, min(100.0, overall)),
+            rows=rows, enc_active=0, up_active=1 if current_key else 0,
+            system=system, tick=tick, done_word="Uploaded",
+        )
+
+    async def _encode_qualities(self, job: Job, source_file: str, workdir: Path,
+                                duration: float, profiles: list, do_encode: bool,
+                                panel: LivePanel) -> list[dict]:
+        """Encode every requested quality, up to ENCODE_CONCURRENCY at once.
+
+        Per-quality progress states feed the LIVE ENCODE ENGINE card;
+        failures stay isolated per quality (warnings + failed rows).
+        Returns the ``encoded`` result list in profile order.
+        """
+        loop = asyncio.get_running_loop()
+        concurrency = max(1, int(getattr(config, "ENCODE_CONCURRENCY", 2) or 1))
+        sem = asyncio.Semaphore(concurrency)
+        enc_states: dict[str, dict] = {}
+        tick = {"n": 0}
+        t_all0 = time.monotonic()
+
+        async def run_one(prof, out):
+            st = enc_states[prof.key]
+
+            def enc_cb(pct, speed, _q=st["q"]):
+                _q.put({"percent": pct, "speed": speed})
+
+            async with sem:
+                st["t0"] = time.monotonic()
+                st["started"] = True
+                future = loop.run_in_executor(
+                    None,
+                    lambda: encode_video(
+                        source_file, out, prof,
+                        title=f"{job.title} - Episode {job.episode}",
+                        duration=duration, progress_cb=enc_cb, job_id=job.id,
+                    ),
+                )
+                job.extra.setdefault("futures", []).append(future)
+                res = await future
+            st["result"] = res
+            return res
+
+        tasks = []
+        for i, prof in enumerate(profiles, 1):
+            out = workdir / f"{sanitize_filename(f'{job.title} S{job.season}E{job.episode} {prof.label}')}.{prof.ext}"
+            enc_states[prof.key] = {"percent": 0.0, "speed": "—", "q": queue.Queue(),
+                                    "out": out, "started": False, "t0": None,
+                                    "last_size": 0, "last_ts": t_all0, "speed_kbs": 0.0}
+            tasks.append(asyncio.create_task(run_one(prof, out)))
+
+        try:
+            while any(not t.done() for t in tasks):
+                for st in enc_states.values():
+                    _drain_enc(st["q"], st)
+                # bytes/speed from the growing output files (real KB/s)
+                for prof, st in ((p, enc_states[p.key]) for p in profiles):
+                    if st.get("started") and not isinstance(st.get("result"), dict):
+                        try:
+                            size = st["out"].stat().st_size
+                        except OSError:
+                            size = st.get("last_size") or 0
+                        dt = max(0.001, time.monotonic() - st["last_ts"])
+                        st["speed_kbs"] = max(0.0, (size - st["last_size"]) / dt / 1024.0)
+                        st["last_size"], st["last_ts"] = size, time.monotonic()
+                        st["bytes_done"] = size
+                        st["bytes_total"] = None
+                tick["n"] += 1
+                overall = sum(float(enc_states[p.key].get("percent") or 0.0)
+                              for p in profiles) / max(1, len(profiles))
+                await panel.update(self._encode_engine_html(
+                    job, enc_states, profiles, overall=overall, tick=tick["n"]), force=True)
+                await asyncio.sleep(0.6)
+            for st in enc_states.values():
+                _drain_enc(st["q"], st)
+        finally:
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        encoded: list[dict] = []
+        for prof in profiles:
+            st = enc_states[prof.key]
+            res = st.get("result")
+            if res is not None and res.get("ok"):
+                encoded.append({"profile": prof, "path": res["path"], "size": res["size"],
+                                "ok": True, "meta": res.get("meta", {})})
+            else:
+                err = (res or {}).get("error", "encode failed") if isinstance(res, dict) else "encode failed"
+                encoded.append({"profile": prof, "ok": False, "error": err})
+                (job.extra.setdefault("warnings", [])).append(
+                    f"{prof.label}: encode failed — {str(err)[:60]}")
+        return encoded
+
     async def _encode_and_publish(self, job: Job, source_file: str, workdir: Path,
                                   panel: LivePanel) -> None:
         client = self.client
@@ -1008,7 +1197,7 @@ class JobManager:
         loop = asyncio.get_running_loop()
         _check_disk(workdir)
 
-        # ---- 1. encode every requested quality -----------------------------
+        # ---- 1. encode every requested quality (parallel) -------------------
         encoded: list[dict] = []
         do_encode = await _should_encode(job)
         job.extra["encoded"] = bool(do_encode)
@@ -1018,42 +1207,9 @@ class JobManager:
             encoded.append({"profile": prof0, "path": source_file,
                             "size": Path(source_file).stat().st_size, "ok": True})
             profiles = [prof0]
-        for i, prof in enumerate(profiles if do_encode else [], 1):
-            out = workdir / f"{sanitize_filename(f'{job.title} S{job.season}E{job.episode} {prof.label}')}.{prof.ext}"
-            enc_q: "queue.Queue" = queue.Queue()
-            enc_state = {"percent": 0.0, "speed": "—"}
-
-            def enc_cb(pct, speed, _q=enc_q):
-                _q.put({"percent": pct, "speed": speed})
-
-            enc_future = loop.run_in_executor(
-                None,
-                lambda: encode_video(
-                    source_file, out, prof, title=f"{job.title} - Episode {job.episode}",
-                    duration=duration, progress_cb=enc_cb, job_id=job.id,
-                ),
-            )
-            job.extra.setdefault("futures", []).append(enc_future)
-            base_pct = (i - 1) / len(profiles) * 100
-            while not enc_future.done():
-                _drain_enc(enc_q, enc_state)
-                pct = base_pct + enc_state["percent"] / len(profiles)
-                await panel.update(self._progress_html(
-                    job, f"Encoding {prof.label} ({i}/{len(profiles)})", pct,
-                    [("🎞️ Encode", f"{progress_bar(enc_state['percent'])} {enc_state['percent']:.0f}%"),
-                     ("⚡ Speed", enc_state["speed"] or "—"),
-                     ("🎚️ Done", f"{i - 1}/{len(profiles)} qualities")],
-                ))
-                await asyncio.sleep(0.6)
-            _drain_enc(enc_q, enc_state)
-            res = await enc_future
-            if res.get("ok"):
-                encoded.append({"profile": prof, "path": res["path"], "size": res["size"],
-                                "ok": True, "meta": res.get("meta", {})})
-            else:
-                encoded.append({"profile": prof, "ok": False, "error": res.get("error", "encode failed")})
-                (job.extra.setdefault("warnings", [])).append(
-                    f"{prof.label}: encode failed — {str(res.get('error'))[:60]}")
+        if do_encode:
+            encoded = await self._encode_qualities(job, source_file, workdir,
+                                                   duration, profiles, True, panel)
 
         good = [e for e in encoded if e.get("ok")]
         if not good:
@@ -1078,6 +1234,8 @@ class JobManager:
         file_rows, available_indices = [], []
         uploaded_count = 0
         up_state = {"percent": 0.0}
+        up_done: dict[str, int] = {}
+        up_tick = {"n": 0}
         for e in encoded:
             prof = e["profile"]
             if not e.get("ok"):
@@ -1128,16 +1286,10 @@ class JobManager:
                 )
             task = asyncio.create_task(upload_coro)
             while not task.done():
-                pct = 80 + up_state["percent"] / max(1, len(encoded)) * 0.15 + uploaded_count / max(1, len(encoded)) * 15
-                mode_line = "👤 User session" if use_session else "🤖 Bot upload"
-                await panel.update(self._progress_html(
-                    job, f"Uploading {prof.label}", min(99.0, pct),
-                    [("📤 Upload", f"{progress_bar(up_state['percent'])} {up_state['percent']:.0f}%"),
-                     ("📦 Uploaded", f"{uploaded_count}/{len(good)} files"),
-                     ("💾 Size", human_size(e["size"])),
-                     ("🚚 Mode", mode_line),
-                     ("⚙️ Download engine", _engine_label(job.extra.get("engine")))],
-                ))
+                up_tick["n"] += 1
+                await panel.update(self._upload_engine_html(
+                    job, encoded, prof.key, up_state, up_done, up_tick["n"]),
+                    force=True)
                 await asyncio.sleep(1.5)
             try:
                 if use_session:
@@ -1174,6 +1326,7 @@ class JobManager:
             if not row.get("ok"):
                 file_rows.append(row)
                 continue
+            up_done[prof.key] = int(e.get("size") or 0)
             uploaded_count += 1
             available_indices.append(quality_index(prof.key))
             file_rows.append(row)

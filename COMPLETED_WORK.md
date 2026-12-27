@@ -41,6 +41,14 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   values before any owner error card leaves the process. Tests:
   `tests/test_secret_scrub.py` (7).
 
+## Encode-engine phase (owner-specified UI)
+
+- LIVE ENCODE ENGINE card (per-quality rows: speed from real output-file
+  growth, ffmpeg speedup, bytes, ETA; done/failed rows; SYSTEM CPU/RAM
+  strip) for both the encode and upload phases; encodes parallelized up
+  to `ENCODE_CONCURRENCY` (default 2) with failure isolation proven by
+  overlap tests. Tests: `tests/test_encode_engine.py` (11).
+
 ## Live-table correction phase (owner feedback)
 
 - Richgram original `<table>` rendering (mono box rejected), instant

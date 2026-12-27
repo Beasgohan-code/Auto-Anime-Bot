@@ -186,6 +186,73 @@ def progress_card(*, title: str, episode: str, stage: str, percent: float,
     return _shell("⚙️ Processing", body)
 
 
+def encode_engine_card(*, title: str, task_id: str, elapsed: float,
+                       done: int, total: int, overall: float,
+                       rows: list[dict], enc_active: int = 0,
+                       up_active: int = 0, system: dict | None = None,
+                       tick: int = 0, done_word: str = "Encoded") -> str:
+    """The LIVE ENCODE ENGINE panel (owner mock): per-quality live table,
+    done/failed rows with sizes, parallel note and a SYSTEM strip."""
+    from autoanime.utils.formatting import engine_bar, fmt_elapsed, fmt_eta, sub_p
+    spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[max(0, int(tick)) % 10]
+    head = (
+        f"<p><b>⚡ LIVE ENCODE ENGINE</b> {spinner}<br/>"
+        f"<b>{escape(truncate(title, 70))}</b></p>"
+        f"<p>▸ Task <b>#{escape(str(task_id))}</b> • Elapsed "
+        f"<b>{fmt_elapsed(elapsed)}</b> • Done <b>{done}/{total}</b><br/>"
+        f"[{engine_bar(overall, 12)}] {overall:.0f}% • Parallel {enc_active}×Enc"
+        f" • ⚡{up_active}×Up</p>"
+    )
+    table_rows = []
+    for r in rows or []:
+        stage = str(r.get("stage", ""))
+        label = sub_p(r.get("label", ""))
+        if stage == "done":
+            table_rows.append((f"✅ <b>{escape(label)}</b>", done_word,
+                               human_size(r.get("size"))))
+        elif stage == "failed":
+            table_rows.append((f"✕ <b>{escape(label)}</b>", "Failed",
+                               escape(str(r.get("error", ""))[:60])))
+        elif stage in ("Enc", "Up"):
+            pct = float(r.get("percent") or 0.0)
+            detail = f"{stage} • {escape(str(r.get('speed') or '—'))}"
+            if r.get("speedup"):
+                detail += f" • {escape(str(r['speedup']))}"
+            bd, bt = r.get("bytes_done"), r.get("bytes_total")
+            if bd is not None and bt:
+                detail += f" • {human_size(bd)}/~{human_size(bt)}"
+            if stage == "Enc" and r.get("eta"):
+                detail += f" • ETA {escape(str(r['eta']))}"
+            table_rows.append((f"◐ <b>{escape(label)}</b>",
+                               f"{engine_bar(pct, 10)} {pct:.0f}%", detail))
+        else:  # waiting
+            table_rows.append((f"◌ <b>{escape(label)}</b>", "waiting", "—"))
+    sys_html = "<p><i>SYSTEM n/a (no resource data)</i></p>"
+    if system:
+        cpu = system.get("cpu_percent")
+        mem_pct = system.get("mem_percent")
+        if cpu is None or mem_pct is None:
+            sys_html = "<p><i>SYSTEM n/a</i></p>"
+        else:
+            level = ("🔥 PEAK ●●●" if cpu >= 85 else
+                     "●●○" if cpu >= 50 else "●○○")
+            mem_note = ""
+            if system.get("mem_total_gb"):
+                mem_note = (f" ({system.get('mem_used_gb')}/{system['mem_total_gb']} GB)")
+            sys_html = (
+                f"{DIVIDER}"
+                f"<p>◈ SYSTEM {level}</p>"
+                f"<p>CPU [{engine_bar(cpu, 8)}] {float(cpu):.1f}%</p>"
+                f"<p>RAM [{engine_bar(mem_pct, 8)}] {float(mem_pct):.1f}%{escape(mem_note)}</p>"
+            )
+    body = (
+        head
+        + rich_table(["Quality", "Progress", "Detail"], table_rows)
+        + sys_html
+    )
+    return _shell("⚡ Encode engine", body)
+
+
 def done_card(*, title: str, season: str, episode: str, files: list[dict],
               synopsis: str = "", ep_key: str = "", channel_url: str = MAIN_CHANNEL_URL,
               support_url: str = SUPPORT_URL, episode_label: str = "Episode") -> str:
