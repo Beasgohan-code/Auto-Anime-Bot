@@ -27,6 +27,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Search cache + stats phase (source ecosystem)
+
+- Short-TTL search-result cache (per provider + site selection, capped,
+  `ANIME_SEARCH_CACHE_TTL`/`ANIME_SEARCH_CACHE_MAX`, failures/timeouts
+  never cached, rows copied out) + per-provider search stats surfaced on
+  the owner sites card. Tests: `tests/test_search_cache_stats.py` (15).
+
 ## Outbound URL / redirect hardening phase (A2)
 
 - `anime_sources/urlsafe.py`: public-destination validation + manual

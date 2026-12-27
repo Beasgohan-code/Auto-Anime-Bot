@@ -188,6 +188,12 @@ ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 30)
 # subset of site keys; empty means "every enabled site".
 ANIME_SITES = [s.strip() for s in _get("ANIME_SITES", "").split(",") if s.strip()]
 ANIME_SEARCH_DEADLINE = _int("ANIME_SEARCH_DEADLINE", 12)   # seconds for the site fan-out
+ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
+ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
+ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
+ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
+ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
+ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
 MANGA_ADULT_SOURCES = _bool("MANGA_ADULT_SOURCES", False)
 ANIME_ADULT_SOURCES = _bool("ANIME_ADULT_SOURCES", False)   # adult arena anime sites
 TUBE_ENABLED = _bool("TUBE_ENABLED", True)                 # adult video-tube path (/tube)

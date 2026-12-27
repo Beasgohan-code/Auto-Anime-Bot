@@ -191,7 +191,8 @@ async def _render_anime_sites(client, callback, page: int = 1) -> None:
     enabled = {r["id"] for r in rows} - disabled
     html = cards.anime_sources_card(rows, enabled, page=page, per_page=SITE_PAGE,
                                     total=len(rows), selected_label="✅ Enabled",
-                                    mark_on="✅", mark_off="🚫")
+                                    mark_on="✅", mark_off="🚫",
+                                    stats_line=anime_search.search_stats_line())
     buttons = anime_owner_site_buttons(rows, disabled, page=page, per_page=SITE_PAGE)
     await edit_card(client, callback.message.chat.id, callback.message.id, html, buttons)
 

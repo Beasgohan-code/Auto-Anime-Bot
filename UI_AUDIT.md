@@ -88,3 +88,10 @@ into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
   out of scope for this audit round.
 - Failure cards do not yet carry a retry *button* (a new callback route +
   job re-enqueue flow); retry today = re-search or `/cancel`-then-restart.
+
+## Search-stats line on the owner sites card
+
+`anime_sources_card(..., stats_line=)` appends one escaped note line
+("🔎 N searches · ⚡ N cached · ⚠️ N failed") built from
+`anime_search.search_stats_line()`; the owner panel passes it on every
+render. Empty when nothing has run yet — no noise by default.

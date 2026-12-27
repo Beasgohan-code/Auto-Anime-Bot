@@ -277,7 +277,8 @@ def sources_card(manga_count: int, anime_names: list[str], manga_names: list[str
 def anime_sources_card(rows: list[dict], selected: set[str], page: int = 1,
                        per_page: int = 12, total: int | None = None,
                        selected_label: str = "✅ Selected",
-                       mark_on: str = "✅", mark_off: str = "▫️") -> str:
+                       mark_on: str = "✅", mark_off: str = "▫️",
+                       stats_line: str = "") -> str:
     """Anime-site picker (the vendored arena catalogue).
 
     ``total`` is the number of sites the bot can search; it stays visible
@@ -302,6 +303,7 @@ def anime_sources_card(rows: list[dict], selected: set[str], page: int = 1,
         + (rich_details(f"Page {page}", rich_list(listing)) if listing else "")
         + rich_note("Tap a site below to include or exclude it — searches use every selected site.",
                     expandable=False)
+        + (rich_note(escape(stats_line), expandable=False) if stats_line else "")
     )
     return _shell("🌐 Anime sites", body)
 
