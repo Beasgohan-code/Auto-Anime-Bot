@@ -1,10 +1,14 @@
-"""Telegram-style "thinking" placeholder for long searches.
+"""The official "thinking" placeholder for long operations.
 
-A search used to show one static "Searching…" card until the results
-arrived, which reads as frozen.  This helper drives the card with a
-spinner, rotating status lines and a live elapsed timer while the search
-coroutine runs — the card visibly thinks, then the caller finishes it
-with the results via ``panel.finish(...)``.
+Telegram's Bot API 10.x rich messages ship a dedicated ``<tg-thinking>``
+block — the animated processing indicator official clients render while a
+bot works.  richgram routes any message containing that rich-only tag
+through ``sendRichMessage`` (the native path) and strips it again on the
+classic fallback, so a client without rich support simply sees the text.
+
+The card around the indicator keeps a rotating status line and a live
+elapsed timer so the card visibly progresses even on classic clients;
+the caller finishes it with the results via ``panel.finish(...)``.
 """
 
 from __future__ import annotations
@@ -12,13 +16,12 @@ from __future__ import annotations
 import asyncio
 import time
 
+import richgram
+
 from autoanime.ui.send import LivePanel
 from autoanime.utils.formatting import escape
 
-#: Braille spinner frames (classic terminal "thinking" dots).
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-
-#: Status lines that rotate while the search runs.
+#: Status lines that rotate while the operation runs.
 PHASES = (
     "Scanning every source…",
     "Asking the providers…",
@@ -29,32 +32,39 @@ PHASES = (
 )
 
 
+def processing_card(label: str, query: str, tick: int = 0,
+                    elapsed: float | None = None) -> str:
+    """One frame of the official "thinking" card (Bot API 10.x rich)."""
+    phase = PHASES[tick % len(PHASES)]
+    timer = f" · <code>{elapsed:.0f}s</code>" if elapsed else ""
+    body = (
+        richgram.rich_thinking()
+        + f"<p><mark>{escape(label)}</mark>{timer}</p>"
+        + f"<blockquote expandable>“{escape(query)}”</blockquote>"
+        + f"<p><i>{phase}</i></p>"
+    )
+    return (richgram.rich_heading("⚙ Processing", 2) + body
+            + richgram.rich_footer("Live — this card updates itself"))
+
+
+# backwards-compatible alias (older callers / tests)
 def thinking_card(label: str, query: str, tick: int = 0,
                   elapsed: float | None = None) -> str:
-    """One frame of the animated "thinking" card."""
-    spinner = SPINNER[tick % len(SPINNER)]
-    phase = PHASES[tick % len(PHASES)]
-    dots = "·" * (1 + tick % 3)
-    timer = f"<code>{elapsed:.0f}s</code> · " if elapsed else ""
-    body = (
-        f"<p>{spinner}  Thinking{dots}  {timer}<i>{phase}</i></p>"
-        f"<blockquote>Looking for <b>“{escape(query)}”</b></blockquote>"
-    )
-    from autoanime.ui import cards
-    return cards.shell(f"{spinner} {label}", body,
-                       "Live search — this card updates itself")
+    return processing_card(label, query, tick, elapsed)
 
 
-async def run_thinking(client, chat_id: int, label: str, query: str,
-                       coro, min_interval: float = 1.4):
-    """Run ``coro`` behind an animated thinking card.
+async def run_processing(client, chat_id: int, label: str, query: str,
+                         coro, min_interval: float = 1.6):
+    """Run ``coro`` behind the official thinking card.
 
     Returns ``(panel, result)`` — the caller finishes the panel with the
     results card.  If the coroutine raises, an error card replaces the
-    thinking frame and the exception propagates (the command router logs
-    it), so no card is ever left frozen.
+    frame, the failure is reported to the owner and the exception
+    propagates (the command router logs it).
     """
-    panel = LivePanel(client, chat_id, thinking_card(label, query, 0),
+    from autoanime.services.errorlog import report_error
+
+    panel = LivePanel(client, chat_id, processing_card(label, query, 0),
                       min_interval=min_interval)
     await panel.start()
     task = asyncio.ensure_future(coro)
@@ -67,14 +77,20 @@ async def run_thinking(client, chat_id: int, label: str, query: str,
                 break
             tick += 1
             await panel.update(
-                thinking_card(label, query, tick, time.monotonic() - started),
+                processing_card(label, query, tick, time.monotonic() - started),
                 force=True)
         return panel, await task
     except Exception as exc:  # noqa: BLE001
         from autoanime.ui import cards
         await panel.finish(cards.simple_card(
-            "❌ Search failed", escape(str(exc)[:200])))
+            "❌ Failed", escape(str(exc)[:200])))
+        await report_error(f"{label} crashed", exc, chat_id=chat_id)
         raise
 
 
-__all__ = ["PHASES", "SPINNER", "run_thinking", "thinking_card"]
+#: legacy name kept so existing call sites keep working
+run_thinking = run_processing
+
+
+__all__ = ["PHASES", "processing_card", "run_processing", "run_thinking",
+           "thinking_card"]

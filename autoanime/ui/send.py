@@ -110,6 +110,14 @@ async def send_card(client, chat_id: int, html: str, reply_markup=None,
         try:
             return await client.send_message(chat_id, "⚠️ Could not render this card.", reply_markup=reply_markup)
         except Exception:
+            # every path failed — surface the original error to the owner,
+            # otherwise the failure is completely silent
+            try:
+                from autoanime.services.errorlog import report_error
+                await report_error("Card could not be sent", exc,
+                                   context={"Chat": chat_id})
+            except Exception:  # noqa: BLE001
+                pass
             return None
 
 

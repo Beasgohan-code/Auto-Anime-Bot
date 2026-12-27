@@ -83,6 +83,14 @@ async def _command_dispatcher(client, message) -> None:
         await fn(client, message)
     except Exception as exc:  # noqa: BLE001
         log.exception("command failed: %s", exc)
+        try:
+            from autoanime.services.errorlog import report_error
+            await report_error("Command failed", exc,
+                               context={"Command": first,
+                                        "User": message.from_user.id},
+                               chat_id=message.chat.id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _text_router(client, message) -> None:
@@ -122,6 +130,14 @@ async def _text_router(client, message) -> None:
         return await anime.search_and_show(client, message, text)
     except Exception as exc:  # noqa: BLE001
         log.exception("text handler failed: %s", exc)
+        try:
+            from autoanime.services.errorlog import report_error
+            await report_error("Search failed", exc,
+                               context={"Query": text[:80],
+                                        "User": message.from_user.id},
+                               chat_id=message.chat.id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def register(app) -> None:

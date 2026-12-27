@@ -903,12 +903,14 @@ def test_service_log_channel_falls_back_to_log_channel():
 # ---------------------------------------------------------------------------
 # TG-thinking search UX
 # ---------------------------------------------------------------------------
-def test_thinking_card_animates_and_shows_the_query():
-    from autoanime.ui.thinking import SPINNER, thinking_card
+def test_thinking_card_uses_the_official_tg_thinking_block():
+    from autoanime.ui.thinking import thinking_card
 
     frame0 = thinking_card("Searching anime", "solo leveling", 0)
     frame3 = thinking_card("Searching anime", "solo leveling", 3, elapsed=4.2)
-    assert SPINNER[0] in frame0 and SPINNER[3] in frame3
+    # the official Bot API 10.x animated indicator
+    assert "<tg-thinking></tg-thinking>" in frame0
+    assert "⚙ Processing" in frame0
     assert "solo leveling" in frame0
     assert "4s" in frame3          # live elapsed timer
     assert frame0 != frame3        # the card visibly changes
@@ -948,6 +950,12 @@ def test_run_thinking_drives_the_panel_then_returns_the_result(monkeypatch):
             await self.panel.finish(html)
 
     monkeypatch.setattr(thinking_mod, "LivePanel", FakeLivePanel)
+    import autoanime.services.errorlog as errorlog_mod
+
+    async def fake_report(*a, **k):
+        return None
+
+    monkeypatch.setattr(errorlog_mod, "report_error", fake_report)
 
     async def search():
         await asyncio.sleep(0.12)
@@ -997,6 +1005,13 @@ def test_run_thinking_replaces_a_frozen_card_on_failure(monkeypatch):
 
     monkeypatch.setattr(thinking_mod, "LivePanel", FakeLivePanel)
 
+    import autoanime.services.errorlog as errorlog_mod
+
+    async def fake_report(*a, **k):
+        return None
+
+    monkeypatch.setattr(errorlog_mod, "report_error", fake_report)
+
     async def boom():
         raise RuntimeError("site exploded")
 
@@ -1008,7 +1023,7 @@ def test_run_thinking_replaces_a_frozen_card_on_failure(monkeypatch):
         return False
 
     assert asyncio.run(run()) is True
-    assert finished and "Search failed" in finished[0]
+    assert finished and "Failed" in finished[0]
 
 
 def test_top_results_wear_medals():
@@ -1079,3 +1094,161 @@ def test_preview_album_chunks_at_ten_and_falls_back(monkeypatch):
     asyncio.run(_send_preview_album(FakeClient(), 1, previews))
     assert calls == [10, 4]        # 14 previews -> 10 + 4
     assert singles["n"] == 10      # first album fell back to singles
+
+
+# ---------------------------------------------------------------------------
+# owner DM error reports
+# ---------------------------------------------------------------------------
+def test_errorlog_formats_exceptions_with_a_trace(monkeypatch, tmp_path):
+    import autoanime.services.errorlog as el
+
+    monkeypatch.setattr(config, "OWNER_ID", 999)
+    monkeypatch.setattr(config, "OWNER_ERROR_REPORTS", True)
+    sent: list[str] = []
+
+    class FakeClient:
+        async def send_message(self, chat_id, text, **kw):
+            sent.append((chat_id, text))
+            raise RuntimeError("primary path down")   # force the classic path
+
+    async def fake_rich_send(client, chat_id, html, **kw):
+        sent.append((chat_id, html))
+        raise RuntimeError("rich refused")
+
+    import autoanime.ui.send as send_mod
+    monkeypatch.setattr(send_mod, "rich_send", fake_rich_send)
+
+    class FakeManager:
+        client = FakeClient()
+
+    import autoanime.services.jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod, "manager", FakeManager, raising=False)
+
+    async def run():
+        await el.report_error("Job failed", RuntimeError("boom: CDN 403"),
+                              context={"Job": "Bleach — manga E679"},
+                              chat_id=42)
+
+    asyncio.run(run())
+    assert sent and sent[0][0] == 999
+    card = sent[0][1]
+    assert "Job failed" in card and "boom: CDN 403" in card
+    assert "Bleach" in card
+    assert "Traceback" in card            # collapsible trace attached
+
+
+def test_errorlog_skips_the_owners_own_chat_and_honours_the_switch(monkeypatch):
+    import autoanime.services.errorlog as el
+
+    monkeypatch.setattr(config, "OWNER_ID", 999)
+    monkeypatch.setattr(config, "OWNER_ERROR_REPORTS", True)
+    calls: list[int] = []
+
+    class FakeManager:
+        client = None
+
+    import autoanime.services.jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod, "manager", FakeManager, raising=False)
+
+    async def fake_rich_send(client, chat_id, html, **kw):
+        calls.append(chat_id)
+        return "ok"
+
+    import autoanime.ui.send as send_mod
+    monkeypatch.setattr(send_mod, "rich_send", fake_rich_send)
+
+    async def run():
+        await el.report_error("X", "boom", chat_id=999)   # owner's own chat
+        await el.report_error("X", "boom", chat_id=42)
+        monkeypatch.setattr(config, "OWNER_ERROR_REPORTS", False)
+        await el.report_error("X", "boom2", chat_id=42)
+
+    asyncio.run(run())
+    # reports always land in the owner's DM (999); the failure *inside*
+    # the owner's own chat is skipped to avoid a duplicate card
+    assert calls == [999]
+    monkeypatch.setattr(config, "OWNER_ERROR_REPORTS", True)
+
+
+def test_errorlog_collapses_duplicates_and_caps_the_rate(monkeypatch):
+    import autoanime.services.errorlog as el
+
+    el._recent.clear()          # other tests may have filled the window
+    el._window.clear()
+    monkeypatch.setattr(config, "OWNER_ID", 999)
+    monkeypatch.setattr(config, "OWNER_ERROR_REPORTS", True)
+    calls: list[int] = []
+
+    class FakeManager:
+        client = None
+
+    import autoanime.services.jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod, "manager", FakeManager, raising=False)
+
+    async def fake_rich_send(client, chat_id, html, **kw):
+        calls.append(chat_id)
+        return "ok"
+
+    import autoanime.ui.send as send_mod
+    monkeypatch.setattr(send_mod, "rich_send", fake_rich_send)
+
+    async def run():
+        for _ in range(5):
+            await el.report_error("Loop", "same error", chat_id=42)   # deduped
+        for i in range(el.RATE_LIMIT + 5):
+            await el.report_error("Flood", f"unique {i}", chat_id=42)  # capped
+
+    asyncio.run(run())
+    # 1 deduped loop error + (RATE_LIMIT - 1) flood errors: the window cap
+    # counts every send in the last 60 s, so the total is RATE_LIMIT
+    assert len(calls) == el.RATE_LIMIT
+
+
+def test_manga_build_reports_every_stage(tmp_path, monkeypatch):
+    """build_chapter must report pages → build → done, not freeze at 100%."""
+    from autoanime.services import manga as manga_service
+
+    async def fake_fetch(src, chapter, series):
+        return [f"https://s/p{i}.jpg" for i in range(3)]
+
+    async def fake_download(client, url, sem, referer):
+        import io
+        buf = io.BytesIO()
+        from PIL import Image
+        Image.new("RGB", (40, 60), (10, 20, 30)).save(buf, "JPEG")
+        return buf.getvalue()
+
+    monkeypatch.setattr(manga_service, "fetch_pages", fake_fetch)
+    monkeypatch.setattr(manga_service, "_download_image", fake_download)
+
+    events: list[tuple[float, str]] = []
+
+    async def run():
+        return await manga_service.build_chapter(
+            "demonicscans", {"title": "Ch 679"}, {"title": "Bleach", "url": "https://s/"},
+            tmp_path, fmt="pdf",
+            progress_cb=lambda p, stage=None: events.append((p, stage or "")),
+        )
+
+    res = asyncio.run(run())
+    assert res["ok"] is True and res["pages"] == 3
+    stages = [s for _p, s in events]
+    assert "Downloading pages" in stages
+    assert "Building PDF" in stages
+    assert stages[-1] == "Building PDF"      # progress continues past pages
+
+
+def test_manga_build_reports_a_clean_error_without_pages(tmp_path, monkeypatch):
+    from autoanime.services import manga as manga_service
+
+    async def fake_fetch(src, chapter, series):
+        return []
+
+    monkeypatch.setattr(manga_service, "fetch_pages", fake_fetch)
+
+    async def run():
+        return await manga_service.build_chapter(
+            "src", {"title": "Ch"}, {"title": "S"}, tmp_path, fmt="pdf")
+
+    res = asyncio.run(run())
+    assert res["ok"] is False and "No page images" in res["error"]

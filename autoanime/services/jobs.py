@@ -329,6 +329,17 @@ class JobManager:
                 log.exception("job %s failed: %s", job.id, exc)
                 await self._mark_persisted(job, "failed")
                 await self._fail(job, str(exc) or type(exc).__name__)
+                try:
+                    from autoanime.services.errorlog import report_error
+                    await report_error(
+                        "Job failed", exc,
+                        context={"Job": f"{job.title} — {job.kind} "
+                                        f"E{job.episode}",
+                                 "Kind": job.kind, "Job id": job.id,
+                                 "Chat": job.chat_id, "User": job.user_id},
+                        chat_id=job.chat_id)
+                except Exception:  # noqa: BLE001
+                    pass
             finally:
                 self.active.pop(job.id, None)
                 self._remember(job)
@@ -1010,20 +1021,30 @@ class JobManager:
         try:
             task = asyncio.create_task(manga_service.build_chapter(
                 src_id, chapter, series, workdir, fmt=fmt,
-                progress_cb=lambda p: state.__setitem__("pct", p),
+                progress_cb=lambda p, stage=None: state.update(
+                    pct=p, stage=stage or state.get("stage", "Downloading pages")),
             ))
             job.extra.setdefault("futures", []).append(task)
+
+            def _stage_rows():
+                stage = state.get("stage", "Downloading pages")
+                pct = state.get("pct", 0.0)
+                return stage, [
+                    ("📄 Pages", f"{progress_bar(state['pct'])} {state['pct']:.0f}%"),
+                    ("📚 Source", manga_service.source_name(src_id)),
+                ]
+
             while not task.done():
+                stage, rows = _stage_rows()
                 await panel.update(progress_card(
-                    title=title, episode=chapter_title, stage="Downloading pages",
-                    percent=state["pct"],
-                    rows=[("📄 Pages", f"{progress_bar(state['pct'])} {state['pct']:.0f}%"),
-                          ("📚 Source", manga_service.source_name(src_id))],
+                    title=title, episode=chapter_title, stage=stage,
+                    percent=state.get("pct", 0.0), rows=rows,
                 ))
                 await asyncio.sleep(1.2)
             res = await task
             if not res.get("ok"):
                 raise RuntimeError(res.get("error") or "chapter build failed")
+            state.update(pct=0.0, stage="Uploading")
 
             synopsis = ""
             try:
@@ -1049,8 +1070,23 @@ class JobManager:
                  btn("📚 Search More", "hint:manga", style=SUCCESS)],
                 [btn("🏠 Home", "home", style=DANGER)],
             )
-            await upload_media(client, job.chat_id, res["path"], caption,
-                               reply_markup=buttons, as_document=True)
+            # ---- upload with a live panel (the old version froze the card
+            # at 100% pages for the whole upload) --------------------------
+            upload_task = asyncio.create_task(upload_media(
+                client, job.chat_id, res["path"], caption,
+                reply_markup=buttons, as_document=True,
+                progress_cb=lambda pct: state.update(pct=pct),
+            ))
+            while not upload_task.done():
+                await panel.update(progress_card(
+                    title=title, episode=chapter_title, stage="Uploading",
+                    percent=state.get("pct", 0.0),
+                    rows=[("📤 Upload", f"{progress_bar(state.get('pct', 0.0))} {state.get('pct', 0.0):.0f}%"),
+                          ("📦 File", f"{escape(fmt.upper())} · {human_size(res.get('size'))}"),
+                          ("📚 Source", manga_service.source_name(src_id))],
+                ))
+                await asyncio.sleep(1.2)
+            await upload_task
 
             await panel.finish(
                 f"<h3>✅ Chapter sent</h3><p><b>{escape(title)}</b> — {escape(chapter_title)}</p>"

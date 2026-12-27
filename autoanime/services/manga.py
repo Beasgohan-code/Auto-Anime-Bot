@@ -258,7 +258,8 @@ def _page_bytes(item) -> bytes:
     return Path(item).read_bytes()
 
 
-def build_pdf(images_bytes, out_path: Path, max_width: int = 1600) -> int:
+def build_pdf(images_bytes, out_path: Path, max_width: int = 1600,
+              progress_cb=None) -> int:
     """Stream the pages into a PDF — one decoded page in RAM at a time.
 
     The previous version decoded every page, kept them all in a list and
@@ -271,6 +272,7 @@ def build_pdf(images_bytes, out_path: Path, max_width: int = 1600) -> int:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     written = 0
+    total = len(images_bytes) if hasattr(images_bytes, "__len__") else 0
     for item in images_bytes:
         try:
             with Image.open(io.BytesIO(_page_bytes(item))) as src:
@@ -290,6 +292,11 @@ def build_pdf(images_bytes, out_path: Path, max_width: int = 1600) -> int:
                 with open(out_path, "r+b") as fh:
                     img.save(fh, "PDF", append=True, resolution=100.0)
             written += 1
+            if progress_cb and total:
+                try:
+                    progress_cb(written / total * 100.0)
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception:  # noqa: BLE001
             continue
         finally:
@@ -300,7 +307,8 @@ def build_pdf(images_bytes, out_path: Path, max_width: int = 1600) -> int:
     return written
 
 
-def build_cbz(images_bytes, out_path: Path) -> int:
+def build_cbz(images_bytes, out_path: Path, progress_cb=None) -> int:
+    total = max(1, len(list(images_bytes)))
     count = 0
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as zf:
         for i, item in enumerate(images_bytes, 1):
@@ -315,13 +323,31 @@ def build_cbz(images_bytes, out_path: Path) -> int:
                 count += 1
             except Exception:  # noqa: BLE001
                 continue
+            if progress_cb:
+                try:
+                    progress_cb(count / total * 100.0)
+                except Exception:  # noqa: BLE001
+                    pass
     return count
 
 
 async def build_chapter(source_id: str, chapter: dict, series: dict,
                         out_dir: str | Path, fmt: str = "pdf",
                         progress_cb=None) -> dict:
-    """Download all pages and build a PDF/CBZ. Returns {'ok','path','pages','error'}."""
+    """Download all pages and build a PDF/CBZ. Returns {'ok','path','pages','error'}.
+
+    ``progress_cb(percent, stage)`` fires per page with the stage name —
+    ``"Downloading pages"`` while fetching, then ``"Building PDF"`` /
+    ``"Building CBZ"`` — so the UI can show every phase of the job
+    instead of freezing at 100% while the file is being assembled.
+    """
+    def _cb(pct, stage=None):
+        if progress_cb:
+            try:
+                progress_cb(pct, stage)
+            except Exception:  # noqa: BLE001
+                pass
+
     pages = await fetch_pages(source_id, chapter, series)
     if not pages:
         return {"ok": False, "error": "No page images found for this chapter."}
@@ -348,11 +374,7 @@ async def build_chapter(source_id: str, chapter: dict, series: dict,
                     pass
             blobs[i] = blob
             done += 1
-            if progress_cb:
-                try:
-                    progress_cb(done / len(pages) * 100)
-                except Exception:
-                    pass
+            _cb(done / len(pages) * 100, "Downloading pages")
         await asyncio.gather(*(one(i, u) for i, u in enumerate(pages)))
 
     good = [b for b in blobs if b]
@@ -362,10 +384,16 @@ async def build_chapter(source_id: str, chapter: dict, series: dict,
     title = sanitize_filename(f"{series.get('title', 'chapter')} - {chapter.get('title', 'chapter')}")
     fmt = (fmt or "pdf").lower()
     out_path = out_dir / f"{title}.{'cbz' if fmt == 'cbz' else 'pdf'}"
+    build_stage = "Building CBZ" if fmt == "cbz" else "Building PDF"
+    _cb(0.0, build_stage)
     if fmt == "cbz":
-        count = await asyncio.to_thread(build_cbz, good, out_path)
+        count = await asyncio.to_thread(
+            build_cbz, good, out_path,
+            progress_cb=lambda p: _cb(p, build_stage))
     else:
-        count = await asyncio.to_thread(build_pdf, good, out_path)
+        count = await asyncio.to_thread(
+            build_pdf, good, out_path,
+            progress_cb=lambda p: _cb(p, build_stage))
     # the page spool is scratch space — the chapter file is what ships
     shutil.rmtree(page_dir, ignore_errors=True)
     if not count or not out_path.exists():

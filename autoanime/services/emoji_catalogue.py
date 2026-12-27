@@ -158,6 +158,7 @@ CATALOGUE: dict[str, tuple[str, str, str]] = {
     '🗺️': ('5883955653348692941', '🗺', 'TgAndroidIcons'),
     '🚀': ('5445284980978621387', '🚀', 'RestrictedEmoji'),
     '🚚': ('5350421256627838238', '📬', 'RestrictedEmoji'),
+    '🚨': ('5395695537687123235', '🚨', 'NewsEmoji'),
     '🚫': ('5872829476143894491', '🚫', 'TgAndroidIcons'),
     '🛡': ('5926783847453692661', '🛡', 'TgAndroidIcons'),
     '🛰': ('5321304062715517873', '🛰', 'RestrictedEmoji'),

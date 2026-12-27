@@ -606,7 +606,7 @@ PREMIUM_EMOJI='{"🔥": "5368324170671202286"}'
 ```
 
 **The curated catalogue.** `autoanime/services/emoji_catalogue.py` holds
-**147 curated mappings** — every standard emoji the bot renders, mapped to
+**148 curated mappings** — every standard emoji the bot renders, mapped to
 the numeric id of a Telegram custom-emoji sticker with the same meaning.
 The ids come from two MIT-licensed community catalogues
 (`abbosahmad/telegram-premium-emojis` and `ismoillooff/Emoj-To-Web`, both
@@ -641,12 +641,26 @@ the emoji twice. When the bot may not use custom emoji (no owner Premium),
 the retry strips the wrappers *and* the button icons, so the card is still
 delivered with plain labels instead of failing.
 
+### 🚨 Owner DM error reports
+
+Every unhandled failure — a crashed job, a failed command, a card that could
+not even be delivered — lands as a rich **🚨 Owner alert** card in the
+owner's DM, with the context (job, chat, user) and a collapsible traceback.
+`OWNER_ERROR_REPORTS=true` (default) enables it; identical reports collapse
+within 2 minutes and the rate is capped, so a broken loop cannot flood the DM.
+
 ### 🧠 Live "thinking" search
 
-Every search — anime, manhua, tube — shows an animated **thinking card**
-(braille spinner, rotating status lines, a live elapsed timer) instead of a
-frozen "Searching…" card, then swaps itself for the results. Results are
-relevance-ranked and the top three matches wear 🥇🥈🥉 medal buttons.
+Every search — anime, manhua, tube — shows Telegram's **official**
+`<tg-thinking>` processing block (Bot API 10.x rich messages) with a rotating
+status line and a live elapsed timer instead of a frozen "Searching…" card,
+then swaps itself for the results. Classic clients without rich support see
+the text-only version. Results are relevance-ranked and the top three matches
+wear 🥇🥈🥉 medal buttons.
+
+Manga downloads report **every stage live** — Downloading pages → Building
+PDF/CBZ (per-page progress) → Uploading (upload progress) — so the card never
+freezes at 100% again.
 
 ### 🎨 Poster style gallery
 
@@ -780,7 +794,8 @@ python scripts/selfcheck.py --poster   # + live AniList load + all 14 poster sty
 | `ANIME_SITES` | — | Comma-separated site keys to search (empty = every enabled site) |
 | `ANIME_SEARCH_DEADLINE` | `12` | Seconds the site fan-out may take before results are returned |
 | `PREMIUM_EMOJI` | — | Seed custom emoji, e.g. `🔥=5368324170671202286` |
-| `PREMIUM_EMOJI_SEED` | `true` | Also store the curated 147-entry custom-emoji catalogue in the DB on startup (the catalogue auto-enables regardless) |
+| `PREMIUM_EMOJI_SEED` | `true` | Also store the curated 148-entry custom-emoji catalogue in the DB on startup (the catalogue auto-enables regardless) |
+| `OWNER_ERROR_REPORTS` | `true` | DM a rich error card to the owner for every unhandled failure (deduped + rate limited) |
 | `FANART_API_KEY`, `TMDB_API_KEY` | — | Optional character art for posters |
 | `SAMPLE_ANIME_ID` | `1535` | AniList id used by `/styles` |
 | `ADMINS` | — | Extra admin ids |
@@ -891,7 +906,7 @@ autoanime/
   services/video.py         Video vendors: search, series, episode, yt-dlp
   services/vendors.py       Unified vendor registry (anime / manhua / video / tube)
   services/emoji.py         Premium (custom) Telegram emoji map + application
-  services/emoji_catalogue.py  Curated 147-entry custom-emoji id catalogue
+  services/emoji_catalogue.py  Curated 148-entry custom-emoji id catalogue
   services/encoding_policy.py  Who gets encoded files (owner / all / off)
   services/keepalive.py     Keep-alive server: /, /live, /health, /ready, /selftest
   services/service_log.py   Service start / stop / restart notices

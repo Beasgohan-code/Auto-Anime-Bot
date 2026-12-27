@@ -193,6 +193,7 @@ TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube so
 # catalogue at startup and stores it in the database; it only pays off when
 # the bot owner has Telegram Premium (Bot API 9.4), otherwise Telegram
 # rejects the custom emoji and the bot falls back to the standard one.
+OWNER_ERROR_REPORTS = _bool("OWNER_ERROR_REPORTS", True)   # DM every failure to the owner
 PREMIUM_EMOJI = _get("PREMIUM_EMOJI", "")
 PREMIUM_EMOJI_SEED = _bool("PREMIUM_EMOJI_SEED", True)
 
