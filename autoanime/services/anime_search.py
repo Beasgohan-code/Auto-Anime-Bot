@@ -398,9 +398,14 @@ def _match_score(query_key: str, title_key: str) -> float:
 
 
 async def search_anime(query: str, source: str = "all", limit: int | None = None,
-                       site_keys: list[str] | None = None) -> list[dict]:
+                       site_keys: list[str] | None = None, *,
+                       progress_cb=None) -> list[dict]:
     """Search one or all providers. Returns [{title, id, provider, type}].
 
+    ``progress_cb(provider_id, count)`` fires exactly once per provider
+    as it answers (count = raw hits, 0 = no results / failed) so the UI
+    can show a live per-source board. Callback failures are swallowed —
+    they must never break a search.
     Public ids are ``<provider>:<source-id>`` — the provider namespace
     appears exactly once, no matter how the provider reported its own id.
     """
@@ -409,7 +414,17 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
         return []
     limit = limit or config.MAX_RESULTS
     providers = [source] if source and source != "all" else [s for s, _ in available_anime_sources()]
-    tasks = [_search_one(pid, query, site_keys) for pid in providers]
+
+    async def tracked(pid: str):
+        res = await _search_one(pid, query, site_keys)
+        if progress_cb is not None:
+            try:
+                progress_cb(pid, len(res or []))
+            except Exception:  # noqa: BLE001
+                pass
+        return res
+
+    tasks = [tracked(pid) for pid in providers]
     chunks = await asyncio.gather(*tasks, return_exceptions=True)
 
     results, seen = [], set()

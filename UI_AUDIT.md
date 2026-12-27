@@ -63,6 +63,25 @@ were kept; nothing was removed.
 - Classic-HTML fallback verified by `edit_card` returning False only after
   both rich and classic attempts fail (tests).
 
+## Live search board (Manhua-Bot-style, better)
+
+The thinking card during anime/manhua searches no longer rotates generic
+status lines only — it renders a **real per-source progress board**:
+every source starts ⏳ and flips to `✅ <name> — N hits` or
+`❌ <name> — no results` **as it answers** (capped at 8 rows + a
+"+N more sources" line for mobile). The `<tg-thinking>` tag, rotating
+phase and classic fallback are unchanged; a broken board callback can
+never break the search itself.
+
+The results card now lists the **top-3 medal matches inline** (title +
+type) alongside the counts, so the best hits are visible in the card
+text, not only in the buttons; page-1 pagination keeps the top block.
+
+Wiring: `search_anime(..., progress_cb=)` and
+`search_manga(..., progress_cb=)` fire exactly once per provider with the
+raw hit count; `run_processing(..., live_rows_fn=)` streams the board
+into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
+
 ## Known visual debts (accepted, improve-only scope)
 
 - Button labels/panel layouts kept as-is by policy; further redesign is

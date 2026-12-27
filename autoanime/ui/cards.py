@@ -107,13 +107,23 @@ def help_buttons():
 
 
 # ------------------------------------------------------------------ searching
-def search_header(query: str, count: int, providers: int, sites: int | None = None) -> str:
+def search_header(query: str, count: int, providers: int, sites: int | None = None,
+                  top: list[dict] | None = None) -> str:
     rows = [
         ("🔎 Matches", str(count)),
         ("🌐 Sources searched", str(providers)),
     ]
     if sites is not None:
         rows.append(("🏙️ Anime sites", str(sites)))
+    top_block = ""
+    if top:
+        medals = ("🥇", "🥈", "🥉")
+        top_block = rich_list([
+            f"{medals[i]} <b>{escape(str(r.get('title', '?'))[:48])}</b>"
+            + (f" <i>· {escape(str(r.get('type') or r.get('provider') or ''))}</i>"
+               if (r.get("type") or r.get("provider")) else "")
+            for i, r in enumerate(top[:3])
+        ])
     if count <= 0:
         body = (
             f"<p>No matches for <b>“{escape(query)}”</b> across {providers} source(s).</p>"
@@ -125,6 +135,7 @@ def search_header(query: str, count: int, providers: int, sites: int | None = No
     body = (
         f"<p>Results for <b>“{escape(query)}”</b> — best matches first.</p>"
         + rich_kv_table(rows)
+        + top_block
         + rich_note("🥇🥈🥉 top matches · tap a title to see episodes.", expandable=False)
     )
     return _shell("🔍 Anime search", body)

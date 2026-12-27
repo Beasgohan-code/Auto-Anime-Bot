@@ -159,8 +159,14 @@ async def _search_one(source_id: str, query: str) -> list[dict]:
 
 
 async def search_manga(query: str, sources: list[str] | None = None,
-                       include_adult: bool | None = None, limit: int = 40) -> list[dict]:
-    """Search many sources at once; returns a flat list of results."""
+                       include_adult: bool | None = None, limit: int = 40, *,
+                       progress_cb=None) -> list[dict]:
+    """Search many sources at once; returns a flat list of results.
+
+    ``progress_cb(source_id, count)`` fires once per source as it answers
+    (failures count as 0) so the UI can show a live per-source board.
+    Callback failures are swallowed — they must never break a search.
+    """
     query = str(query or "").strip()
     if not query:
         return []
@@ -172,7 +178,13 @@ async def search_manga(query: str, sources: list[str] | None = None,
 
     async def guarded(sid):
         async with sem:
-            return await _search_one(sid, query)
+            res = await _search_one(sid, query)
+            if progress_cb is not None:
+                try:
+                    progress_cb(sid, len(res or []))
+                except Exception:  # noqa: BLE001
+                    pass
+            return res
 
     chunks = await asyncio.gather(*(guarded(sid) for sid in ids), return_exceptions=True)
     results, seen = [], set()

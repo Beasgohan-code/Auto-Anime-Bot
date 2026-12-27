@@ -50,9 +50,28 @@ async def search_and_show(client, message, query: str) -> None:
     chat_id = message.chat.id
 
     site_keys = await anime_search.user_site_keys(message.from_user.id)
+    # live per-source board: every provider starts ⏳ and flips to
+    # ✅ N hits / ❌ no results as it answers — the user watches the
+    # search happen instead of a generic spinner
+    board = {
+        pid: ["⏳", name or pid, ""]
+        for pid, name in anime_search.available_anime_sources()
+    }
+
+    def progress_cb(pid: str, count: int) -> None:
+        row = board.get(pid)
+        if row is None:
+            row = board[pid] = ["⏳", pid, ""]
+        row[0] = "✅" if count else "❌"
+        row[2] = f"{count} hits" if count else "no results"
+
+    def live_rows():
+        return [tuple(row) for row in board.values()]
+
     panel, results = await run_thinking(
         client, chat_id, "Searching anime", query,
-        anime_search.search_anime(query, site_keys=site_keys))
+        anime_search.search_anime(query, site_keys=site_keys, progress_cb=progress_cb),
+        live_rows_fn=live_rows)
     if not results:
         await panel.finish(
             cards.simple_card(
@@ -69,7 +88,7 @@ async def search_and_show(client, message, query: str) -> None:
     prune(ANIME_CACHE)
     await panel.finish(
         cards.search_header(query, len(results), len(anime_search.available_anime_sources()),
-                            sites=sites),
+                            sites=sites, top=results[:3]),
         search_result_buttons(token, results, 1),
     )
 
@@ -88,12 +107,14 @@ async def cb_search_page(client, cb, token: str, page: str) -> None:
     if not entry:
         await answer_cb(cb, "This search expired. Send the name again.", alert=True)
         return
+    page_n = max(1, int(page))
     await edit_card(
         client, cb.message.chat.id, cb.message.id,
         cards.search_header(entry["query"], len(entry["results"]),
                             len(anime_search.available_anime_sources()),
-                            sites=entry.get("sites", anime_search.arena_site_count())),
-        search_result_buttons(token, entry["results"], int(page)),
+                            sites=entry.get("sites", anime_search.arena_site_count()),
+                            top=entry["results"][:3] if page_n == 1 else None),
+        search_result_buttons(token, entry["results"], page_n),
     )
     await answer_cb(cb)
 

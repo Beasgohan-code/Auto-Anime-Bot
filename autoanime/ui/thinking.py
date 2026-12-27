@@ -33,8 +33,14 @@ PHASES = (
 
 
 def processing_card(label: str, query: str, tick: int = 0,
-                    elapsed: float | None = None) -> str:
-    """One frame of the official "thinking" card (Bot API 10.x rich)."""
+                    elapsed: float | None = None,
+                    live_rows: list[tuple[str, str, str]] | None = None) -> str:
+    """One frame of the official "thinking" card (Bot API 10.x rich).
+
+    ``live_rows`` is the real per-source progress board — (icon, name,
+    note) tuples like ("✅", "Hianime", "12 hits") — rendered while the
+    sources answer, so the user watches the search happen.
+    """
     phase = PHASES[tick % len(PHASES)]
     timer = f" · <code>{elapsed:.0f}s</code>" if elapsed else ""
     body = (
@@ -43,6 +49,14 @@ def processing_card(label: str, query: str, tick: int = 0,
         + f"<blockquote expandable>“{escape(query)}”</blockquote>"
         + f"<p><i>{phase}</i></p>"
     )
+    if live_rows:
+        shown = live_rows[:8]
+        body += richgram.rich_list([
+            f"{icon} <b>{escape(name)}</b>" + (f" — {escape(note)}" if note else "")
+            for icon, name, note in shown
+        ])
+        if len(live_rows) > 8:
+            body += f"<p>… +{len(live_rows) - 8} more sources</p>"
     return (richgram.rich_heading("⚙ Processing", 2) + body
             + richgram.rich_footer("Live — this card updates itself"))
 
@@ -54,7 +68,8 @@ def thinking_card(label: str, query: str, tick: int = 0,
 
 
 async def run_processing(client, chat_id: int, label: str, query: str,
-                         coro, min_interval: float = 1.6):
+                         coro, min_interval: float = 1.6,
+                         live_rows_fn=None):
     """Run ``coro`` behind the official thinking card.
 
     Returns ``(panel, result)`` — the caller finishes the panel with the
@@ -76,8 +91,15 @@ async def run_processing(client, chat_id: int, label: str, query: str,
             if task.done():
                 break
             tick += 1
+            rows = None
+            if live_rows_fn is not None:
+                try:
+                    rows = list(live_rows_fn() or [])
+                except Exception:  # noqa: BLE001
+                    rows = None
             await panel.update(
-                processing_card(label, query, tick, time.monotonic() - started),
+                processing_card(label, query, tick, time.monotonic() - started,
+                                live_rows=rows),
                 force=True)
         return panel, await task
     except Exception as exc:  # noqa: BLE001

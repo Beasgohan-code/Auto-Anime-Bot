@@ -27,6 +27,14 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Live search UI phase
+
+- Anime + manhua search thinking cards now show a live per-source board
+  (⏳ → ✅ N hits / ❌) streaming from real `progress_cb` events; result
+  cards list the top-3 medal matches inline. Backward compatible
+  (new kwargs only, classic fallback unchanged). Tests: 9.
+- See `UI_AUDIT.md` → "Live search board".
+
 ## Database architecture phase
 
 - SQLite hardened (audit + decision in `DATABASE_AUDIT.md`): pragmas

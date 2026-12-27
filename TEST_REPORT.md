@@ -43,7 +43,8 @@ possible) and are never claimed.
 
 `204` (baseline `a95ec76`) → `231` (Phase 1) → `265` (Phase 2) → `282`
 (Phase 3) → `292` (Phase 5) → `306` (Phase 6) → `368` (+/cancel DB,
-smoke suite, home-card fix) → **380** (database hardening) at HEAD.
+smoke suite, home-card fix) → `380` (database hardening) → **389**
+(live search board) at HEAD.
 
 ## Honest limitations
 

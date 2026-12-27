@@ -81,9 +81,23 @@ async def search_and_show(client, message, query: str) -> None:
         )
         return
     chat_id = message.chat.id
+    # live per-source board (same as anime): sources flip ⏳ → ✅/❌ live
+    board = {
+        entry["id"]: ["⏳", entry.get("name") or entry["id"], ""]
+        for entry in manga_service.list_manga_sources()
+    }
+
+    def progress_cb(sid: str, count: int) -> None:
+        row = board.get(sid)
+        if row is None:
+            row = board[sid] = ["⏳", sid, ""]
+        row[0] = "✅" if count else "❌"
+        row[2] = f"{count} hits" if count else "no results"
+
     panel, results = await run_thinking(
         client, chat_id, "Searching manhua", query,
-        manga_service.search_manga(query))
+        manga_service.search_manga(query, progress_cb=progress_cb),
+        live_rows_fn=lambda: [tuple(row) for row in board.values()])
     if not results:
         await panel.finish(
             cards.simple_card("❌ No results",
