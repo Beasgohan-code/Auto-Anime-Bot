@@ -1,0 +1,36 @@
+name: import-source
+on:
+  push:
+    branches: [main]
+jobs:
+  import:
+    if: ${{ !contains(github.event.head_commit.message, 'skip-import') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      SRC: https://github.com/Beasgohan-code/GOHAN.git
+      DST: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/Beasgohan-code/Auto-Anime-Bot.git
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Import source tree
+        run: |
+          set -euxo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth=1 "$SRC" freebuff/3d35081bbe15b32b7427d841
+          git read-tree -u --reset FETCH_HEAD
+          git add -A
+          git commit -m "[skip-import] Import pass 6b source" || true
+          git push "$DST" HEAD:main
+      - name: Clean up workflow
+        run: |
+          set -euxo pipefail
+          git fetch "$DST" main
+          git checkout -B cleanup FETCH_HEAD
+          git rm -q .github/workflows/import-source.yml
+          git commit -m "[skip-import] Remove temporary import workflow"
+          git push "$DST" HEAD:main
