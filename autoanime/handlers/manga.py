@@ -11,6 +11,7 @@ from autoanime import db as db_module
 from autoanime.handlers.common import gate, gate_callback, upsert_user
 from autoanime.handlers.state import MANGA_CACHE, PENDING, new_token, prune
 from autoanime.services import anime_search, manga as manga_service, tube as tube_service
+from autoanime.services import video as video_service
 from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT
@@ -372,8 +373,10 @@ async def sources_cmd(client, message) -> None:
     mangas = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in manga_service.list_manga_sources(include_adult=config.MANGA_ADULT_SOURCES)]
     tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
+    videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
+              for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
     await send_card(client, message.chat.id,
-                    cards.sources_card(len(mangas), animes, mangas, tubes),
+                    cards.sources_card(len(mangas), animes, mangas, tubes, videos),
                     kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
 
 
@@ -383,7 +386,9 @@ async def sources_callback(client, cb) -> None:
     mangas = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in manga_service.list_manga_sources(include_adult=config.MANGA_ADULT_SOURCES)]
     tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
+    videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
+              for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
     await edit_card(client, cb.message.chat.id, cb.message.id,
-                    cards.sources_card(len(mangas), animes, mangas, tubes),
+                    cards.sources_card(len(mangas), animes, mangas, tubes, videos),
                     kb([btn("🏠 Home", "home", style=PRIMARY)]))
     await answer_cb(cb)

@@ -173,6 +173,19 @@ async def cb_admin(client, cb, action: str, key: str = "") -> None:
         await edit_card(client, cb.message.chat.id, cb.message.id, html, markup)
         await answer_cb(cb)
         return
+    if action == "stats":
+        await answer_cb(cb)
+        await edit_card(client, cb.message.chat.id, cb.message.id,
+                        cards.stats_card(await _stats_rows()),
+                        kb([btn("⚙️ Manage", "adm:open", style=PRIMARY, raw=True),
+                            btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True),
+                            btn("🏠 Home", "home", style=DANGER)]))
+        return
+    if action == "adminsettings":
+        await answer_cb(cb)
+        await edit_card(client, cb.message.chat.id, cb.message.id,
+                        await _manage_card(), _manage_buttons())
+        return
     if action == "open":
         await answer_cb(cb)
     elif action == "enginetest":
@@ -318,9 +331,8 @@ async def users_cmd(client, message) -> None:
                     reply_to=message.id)
 
 
-async def stats_cmd(client, message) -> None:
-    if not await _require_admin(client, message):
-        return
+async def _stats_rows() -> list[tuple[str, str]]:
+    """The rows shown by /stats (shared by the command and the button)."""
     try:
         usage = shutil.disk_usage(config.DATA_DIR)
         disk = f"{human_size(usage.used)} / {human_size(usage.total)} used"
@@ -331,7 +343,7 @@ async def stats_cmd(client, message) -> None:
     except Exception:  # noqa: BLE001
         db_size = "—"
     admins = set(await db.list_admins()) | set(config.ADMINS) | ({config.OWNER_ID} if config.OWNER_ID else set())
-    rows = [
+    return [
         ("👥 Users", str(await db.count_users())),
         ("👮 Admins", str(len(admins))),
         ("📋 Queue / active", f"{manager.queue_size()} / {len(manager.active)}"),
@@ -349,6 +361,12 @@ async def stats_cmd(client, message) -> None:
         ("💽 Disk", disk),
         ("📡 Tracker", "ON" if config.TRACKER_ENABLED else "OFF"),
     ]
+
+
+async def stats_cmd(client, message) -> None:
+    if not await _require_admin(client, message):
+        return
+    rows = await _stats_rows()
     await send_card(client, message.chat.id, cards.stats_card(rows),
                     kb([btn("⚙️ Manage", "adm:open", style=PRIMARY, raw=True),
                         btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True),

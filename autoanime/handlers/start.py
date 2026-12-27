@@ -25,6 +25,7 @@ HELP_COMMANDS = [
     ("anime <name>", "Search anime across every source"),
     ("manga <name>", "Search manhua / manga (PDF or CBZ)"),
     ("tube <name|url>", "Search tube sites or resolve a video URL (yt-dlp)"),
+    ("video <name>", "Search the Manhua-Bot video vendors (14 sites)"),
     ("dl <source> <id> [ch]", "Direct manhua chapter download"),
     ("sources", "List every loaded anime + manga source"),
     ("format pdf|cbz", "Pick your manhua file format"),
@@ -58,6 +59,10 @@ HELP_COMMANDS = [
     ("fsubadd / fsubdel <channel>", "Add or remove a force-sub channel (admin)"),
     ("addchnl / mychnls / removechnl", "Manage your poster channels"),
     ("brand <text>", "Set the brand text drawn on your posters"),
+    ("owner", "Owner control panel (owner)"),
+    ("encmode all|owner|off", "Who gets encoded files (owner)"),
+    ("setemoji <glyph> <id>", "Register a premium/custom emoji (owner)"),
+    ("delemoji <glyph>", "Remove a premium/custom emoji (owner)"),
 ]
 
 

@@ -412,7 +412,11 @@ async def main() -> int:
         ff = shutil.which(config.FFMPEG)
         check("ffmpeg available", bool(ff), ff or "not found")
         ffp = shutil.which(config.FFPROBE)
-        check("ffprobe available", bool(ffp), ffp or "not found")
+        if ffp:
+            check("ffprobe available", True, ffp)
+        else:
+            check("ffprobe available (ffmpeg fallback used)", bool(ff),
+                  "not found — metadata is read with ffmpeg -i instead")
         cmds = [encoder.build_ffmpeg_cmd("in.mkv", f"out.{p.ext}", p) for p in profs]
         check("ffmpeg commands built", all("libx" in " ".join(c) for c in cmds) and "libx265" in " ".join(cmds[3]))
         if encode_test and ff:
@@ -459,6 +463,10 @@ async def main() -> int:
                 "fsubdel", "fsubapprove", "addchnl", "mychnls", "removechnl", "brand", "cancel", "engines"]
         missing_cmds = [c for c in need if c not in cmds]
         check("pass 4 commands registered", not missing_cmds, ", ".join(missing_cmds) or "all present")
+        owner_cmds = ["owner", "setemoji", "delemoji", "encmode", "vendors", "video"]
+        missing_owner = [c for c in owner_cmds if c not in cmds]
+        check("manhua-bot commands registered", not missing_owner,
+              ", ".join(missing_owner) or "all present")
         check("force-sub handler + poster channel router", callable(channel_handlers.fsub_callback)
               and callable(channel_handlers.cb_post) and callable(channel_handlers.on_join_request))
         from autoanime.services.jobs import Job as _Job
@@ -476,6 +484,51 @@ async def main() -> int:
         check("progress queue parsing", st.get("percent") == 100.0 and st.get("file") == "/tmp/a.mp4")
     except Exception as exc:  # noqa: BLE001
         check("handlers", False, str(exc))
+
+    print("== manhua-bot upgrade ==")
+    try:
+        from sources.scrapers._arena_catalog import CATALOG as ARENA
+        from autoanime.services import video as video_service
+        from autoanime.services.vendors import vendor_counts
+
+        check("arena site catalog", len(ARENA) >= 80, f"{len(ARENA)} sites")
+        counts = vendor_counts(include_adult=True)
+        check("vendor registry", counts["manhua"] >= 120 and counts["video"] >= 14,
+              " · ".join(f"{k} {v}" for k, v in counts.items()))
+        check("video vendors", len(video_service.list_video_sources(include_adult=True)) >= 14,
+              f"{len(video_service.list_video_sources(include_adult=True))} vendors")
+
+        from autoanime.services import encoding_policy, emoji as emoji_service
+        from autoanime.services import keepalive
+
+        check("encoding modes", set(encoding_policy.MODES) == {"owner", "all", "off"},
+              " · ".join(encoding_policy.MODES))
+        emoji_service.set_mapping({"🔥": "12345"})
+        wrapped = emoji_service.apply("🔥")
+        check("premium emoji wrap", '<tg-emoji emoji-id="12345">🔥</tg-emoji>' in wrapped)
+        check("premium emoji fallback", emoji_service.strip(wrapped) == "🔥")
+        emoji_service.set_mapping({})
+
+        snap = keepalive.health_snapshot()
+        check("keep-alive snapshot", "status" in snap and "keepalive" in snap,
+              f"status={snap.get('status')}")
+        from autoanime.services.service_log import service_log_channel
+        check("service log channel", isinstance(service_log_channel(), int),
+              str(service_log_channel() or "disabled"))
+
+        from autoanime import db as _db
+        from autoanime.services.jobs import Job as _J
+        await _db.db.init()
+        jb = _J(kind="episode", user_id=1, chat_id=1, title="Restart test", episode="1")
+        await _db.db.save_queued_job(jb.id, '{"kind": "episode"}')
+        rows = await _db.db.list_queued_jobs("queued")
+        check("persistent job queue", any(r["id"] == jb.id for r in rows),
+              f"{len(rows)} queued job(s) in the database")
+        await _db.db.drop_queued_job(jb.id)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("manhua-bot upgrade", False, str(exc))
 
     if poster_test:
         print("== poster (live) ==")

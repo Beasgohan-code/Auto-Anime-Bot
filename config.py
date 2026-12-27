@@ -65,6 +65,7 @@ ADMINS = _ids("ADMINS") | ({OWNER_ID} if OWNER_ID else set())
 # ============================================================================
 MAIN_CHANNEL = _int("MAIN_CHANNEL", 0) or _int("TARGET_CHAT_ID", 0) or _int("CHANNEL_ID", 0)  # new episode cards
 LOG_CHANNEL = _int("LOG_CHANNEL", 0)            # process / encode logs
+SERVICE_LOG_CHANNEL = _int("SERVICE_LOG_CHANNEL", 0) or LOG_CHANNEL  # start/stop + restart notices
 BACKUP_CHANNEL = _int("BACKUP_CHANNEL", 0)      # button-upload file store
 CLOUD_CHANNEL = _int("CLOUD_CHANNEL", 0)        # samples + screenshots (optional)
 FORCESUB_CHANNEL = _int("FORCESUB_CHANNEL", 0)
@@ -136,6 +137,7 @@ ADMIN_URL = _get("ADMIN_URL", "")
 SESSION = _get("SESSION", "")                            # user session string (optional)
 TEST_MODE = _bool("TEST_MODE", False)                    # mock client, no bot token
 ENCODE_ENABLED = _bool("ENCODE", True)                   # ENCODE=False → upload source as-is
+ENCODE_MODE = _get("ENCODE_MODE", "owner").strip().lower()  # owner | all | off
 OG_UPLOAD = _bool("OG_UPLOAD", False)                     # also upload the original file
 SS_UPLOAD = _bool("SS_UPLOAD", False)                     # sample clip + screenshots in CLOUD_CHANNEL
 SEPARATE_CHANNEL_UPLOAD = _bool("SEPARATE_CHANNEL_UPLOAD", False)
@@ -177,6 +179,7 @@ MANGA_SEARCH_TIMEOUT = _int("MANGA_SEARCH_TIMEOUT", 14)
 ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 30)
 MANGA_ADULT_SOURCES = _bool("MANGA_ADULT_SOURCES", False)
 TUBE_ENABLED = _bool("TUBE_ENABLED", True)                 # adult video-tube path (/tube)
+VIDEO_ADULT_SOURCES = _bool("VIDEO_ADULT_SOURCES", True)   # adult Manhua-Bot video vendors (/video)
 TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube source
 
 # /start images (random pick). Empty list = plain rich text card.

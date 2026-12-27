@@ -69,6 +69,19 @@ CREATE TABLE IF NOT EXISTS user_channels (
     user_id INTEGER, chat_id INTEGER, title TEXT, username TEXT,
     invite_link TEXT, created_at TEXT, PRIMARY KEY (user_id, chat_id)
 );
+CREATE TABLE IF NOT EXISTS premium_emoji (
+    glyph TEXT PRIMARY KEY,
+    emoji_id TEXT NOT NULL,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS job_queue (
+    id TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    created_at TEXT,
+    updated_at TEXT,
+    attempts INTEGER DEFAULT 0
+);
 """
 
 
@@ -512,6 +525,118 @@ class Database:
     async def list_tracks(self) -> list[dict]:
         def work(conn):
             return [dict(r) for r in conn.execute("SELECT * FROM tracks ORDER BY title").fetchall()]
+        return await self._run(work)
+
+    # ------------------------------------------------------ premium emoji
+    async def set_premium_emoji(self, glyph: str, emoji_id: str) -> None:
+        """Map a standard emoji (the fallback glyph) to a Telegram custom emoji id."""
+        def work(conn):
+            conn.execute(
+                "INSERT INTO premium_emoji (glyph, emoji_id, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(glyph) DO UPDATE SET emoji_id = excluded.emoji_id, "
+                "updated_at = excluded.updated_at",
+                (str(glyph), str(emoji_id).strip(), _now()),
+            )
+        await self._run(work)
+
+    async def get_premium_emoji(self, glyph: str) -> str | None:
+        """The custom emoji id registered for a glyph, if any."""
+        def work(conn):
+            row = conn.execute(
+                "SELECT emoji_id FROM premium_emoji WHERE glyph = ?", (str(glyph),)
+            ).fetchone()
+            return row[0] if row and row[0] else None
+        return await self._run(work)
+
+    async def all_premium_emoji(self) -> dict[str, str]:
+        """Every registered mapping: {glyph: emoji_id}."""
+        def work(conn):
+            return {
+                r[0]: r[1] for r in conn.execute(
+                    "SELECT glyph, emoji_id FROM premium_emoji"
+                ).fetchall() if r[0] and r[1]
+            }
+        return await self._run(work)
+
+    async def delete_premium_emoji(self, glyph: str) -> bool:
+        """Remove one mapping. Returns True when a row was deleted."""
+        def work(conn):
+            cur = conn.execute("DELETE FROM premium_emoji WHERE glyph = ?", (str(glyph),))
+            return cur.rowcount > 0
+        return await self._run(work)
+
+    # ------------------------------------------------------ job queue (crash safe)
+    async def save_queued_job(self, job_id: str, payload: str) -> None:
+        """Persist a queued job so a restart does not lose it."""
+        def work(conn):
+            conn.execute(
+                "INSERT INTO job_queue (id, payload, status, created_at, updated_at, attempts) "
+                "VALUES (?, ?, 'queued', ?, ?, 0) "
+                "ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, "
+                "status = 'queued', updated_at = excluded.updated_at",
+                (str(job_id), str(payload), _now(), _now()),
+            )
+        await self._run(work)
+
+    async def mark_job_status(self, job_id: str, status: str) -> None:
+        """Update the state of a persisted job."""
+        def work(conn):
+            conn.execute(
+                "UPDATE job_queue SET status = ?, updated_at = ? WHERE id = ?",
+                (str(status), _now(), str(job_id)),
+            )
+        await self._run(work)
+
+    async def bump_job_attempts(self, job_id: str) -> int:
+        """Increase the attempt counter of a persisted job and return it."""
+        def work(conn):
+            conn.execute(
+                "UPDATE job_queue SET attempts = attempts + 1, updated_at = ? WHERE id = ?",
+                (_now(), str(job_id)),
+            )
+            row = conn.execute(
+                "SELECT attempts FROM job_queue WHERE id = ?", (str(job_id),)
+            ).fetchone()
+            return int(row[0]) if row else 0
+        return await self._run(work)
+
+    async def drop_queued_job(self, job_id: str) -> None:
+        """Remove a finished job from the persistent queue."""
+        def work(conn):
+            conn.execute("DELETE FROM job_queue WHERE id = ?", (str(job_id),))
+        await self._run(work)
+
+    async def list_queued_jobs(self, status: str = "queued") -> list[dict]:
+        """Every persisted job with the given status (oldest first)."""
+        def work(conn):
+            return [
+                dict(r) for r in conn.execute(
+                    "SELECT * FROM job_queue WHERE status = ? ORDER BY created_at", (status,)
+                ).fetchall()
+            ]
+        return await self._run(work)
+
+    async def count_queued_jobs(self) -> int:
+        """How many jobs are still waiting in the persistent queue."""
+        def work(conn):
+            row = conn.execute(
+                "SELECT COUNT(*) FROM job_queue WHERE status = 'queued'"
+            ).fetchone()
+            return int(row[0]) if row else 0
+        return await self._run(work)
+
+    async def reset_stale_jobs(self) -> int:
+        """Mark jobs that were running when the process died as ``queued``.
+
+        Called at start-up: a job that was in flight cannot be resumed, so it
+        is put back in the queue and run again from the beginning.
+        """
+        def work(conn):
+            cur = conn.execute(
+                "UPDATE job_queue SET status = 'queued', updated_at = ? WHERE status = 'running'",
+                (_now(),),
+            )
+            return cur.rowcount
         return await self._run(work)
 
 

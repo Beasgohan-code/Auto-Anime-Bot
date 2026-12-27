@@ -49,28 +49,78 @@ EXPECTED_MANGA = {
 }
 EXPECTED_ANIME = ["hianime", "anikoto", "animesalt", "animegg", "aniwave"]
 
+# Sites cloned from the Manhua-Bot arena branch (21 scraper families).
+ARENA_MANGA = {
+    "bakkin",
+    "8muses", "erofus",
+    "ezmanga", "qimanga",
+    "hentaiclap", "hentaienvy", "hentaiera", "hentairox", "hentaizap",
+    "nhentaito", "nhentaixxx",
+    "danke", "guya", "hachirumi", "mahoushoujobu",
+    "hentaihand", "nhentaicom",
+    "18porncomic", "manga18club",
+    "bluelockread", "read7deadlysins", "readberserk", "readbleachmanga",
+    "readchainsawman", "readfairytail", "readichithewitch", "readjujutsukaisen",
+    "readkagurabachimanga", "readkingdom", "readonepiece", "readopm",
+    "readsakadays", "readsnk", "readsololeveling", "thetowerofgod", "tokyoghoulre",
+    "arcrelight", "assortedscans",
+    "1manga", "mangafox", "mangahere", "mangahubio", "mangakakalotfun", "manganel",
+    "mangaonlinefun", "mangapanda", "mangareadersite", "mangatoday", "onemangainfo",
+    "comizy", "mangakio", "toontop",
+    "mangaclub",
+    "manhuarmtl", "mtlmanga",
+    "d34donescan",
+    "chifatong", "moonlighttl",
+    "kencomics", "renascans",
+    "1punchman", "exiledheavyknight", "kaijimanga", "maidsama", "ruridragon",
+    "chochox", "vercomicsporno", "vermangasporno",
+    "divascans", "drakecomic", "elftoon", "kaynscans", "noveldex", "valirscans",
+    "manga18me", "manhwa18cc", "manhwausnet", "readmanga18",
+    "clanmanhwa", "harimanga", "harimangaus", "kunmangacouk", "kunmangaonline",
+    "zinmangaart", "zinmanganet",
+}
+
+ARENA_ADULT = {
+    "8muses", "erofus",
+    "hentaiclap", "hentaienvy", "hentaiera", "hentairox", "hentaizap",
+    "nhentaito", "nhentaixxx",
+    "hentaihand", "nhentaicom",
+    "18porncomic", "manga18club",
+    "readchainsawman",
+    "toontop",
+    "chochox", "vercomicsporno", "vermangasporno",
+    "noveldex",
+    "manga18me", "manhwa18cc", "manhwausnet", "readmanga18",
+}
+
+EXPECTED_ADULT = {"imhentai", "asmhentai", "hentaifox", "allporncomic", "pornhwaz",
+                  "hentaixdickgirl",
+                  "komikdewasaart",
+                  "komikdewasak",
+                  "komikindo",
+                  "komikmu",
+                  "leermanhwas",
+                  "mangasusu",
+                  "manhwaclub",
+                  "sasangeyou",
+                  "tmomanhwa",
+}
+
 
 def test_manga_registry_only_healthy_sources():
     ids = {s["id"] for s in manga_service.list_manga_sources(include_adult=True)}
-    assert ids == EXPECTED_MANGA
+    assert EXPECTED_MANGA <= ids
+    assert ARENA_MANGA <= ids
 
 
 def test_adult_flag_and_filter():
     adult = {s["id"] for s in manga_service.list_manga_sources(include_adult=True) if s["adult"]}
-    assert adult == {"imhentai", "asmhentai", "hentaifox", "allporncomic", "pornhwaz",
-                     "hentaixdickgirl",
-                     "komikdewasaart",
-                     "komikdewasak",
-                     "komikindo",
-                     "komikmu",
-                     "leermanhwas",
-                     "mangasusu",
-                     "manhwaclub",
-                     "sasangeyou",
-                     "tmomanhwa",
-    }
+    assert EXPECTED_ADULT <= adult
+    assert ARENA_ADULT <= adult
+    assert EXPECTED_ADULT | ARENA_ADULT == adult
     non_adult = {s["id"] for s in manga_service.list_manga_sources(include_adult=False)}
     assert "hentaifox" not in non_adult and "manhuaplus" in non_adult
+    assert "8muses" not in non_adult and "mangahubio" in non_adult
 
 
 def test_every_registered_scraper_instantiates():

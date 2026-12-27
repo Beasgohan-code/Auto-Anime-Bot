@@ -6,6 +6,7 @@ One JobManager consumes a queue with WORKERS concurrent workers.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import queue
 import re
@@ -75,6 +76,7 @@ class Job:
     extra: dict = field(default_factory=dict)
     cancelled: bool = False
     id: str = field(default_factory=lambda: secrets.token_hex(4))
+    encode: bool | None = None        # None = follow the encoding policy
 
 
 def _drain_dl(q: "queue.Queue", state: dict) -> None:
@@ -125,14 +127,37 @@ def _find_video(workdir: Path) -> str | None:
     return str(files[0])
 
 
+async def _should_encode(job) -> bool:
+    """Whether this job must be encoded (owner-only by default)."""
+    try:
+        from autoanime.services import encoding_policy
+        return await encoding_policy.should_encode(job)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("encoding policy failed for %s: %s", getattr(job, "id", "?"), exc)
+        return False
+
+
+def _jsonable(value) -> bool:
+    """True when a value can be written to the persistent job queue."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return True
+    if isinstance(value, (list, tuple)):
+        return all(_jsonable(v) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _jsonable(v) for k, v in value.items())
+    return False
+
+
 class JobManager:
     def __init__(self):
         self.queue: asyncio.Queue = asyncio.Queue()
         self.workers: list[asyncio.Task] = []
         self.client = None
         self.active: dict[str, Job] = {}
+        self.recent: dict[str, Job] = {}
         self.stats = {"done": 0, "failed": 0, "queued": 0}
         self._started = False
+        self._persist = True
 
     def attach(self, client) -> None:
         self.client = client
@@ -156,9 +181,119 @@ class JobManager:
     async def enqueue(self, job: Job) -> str:
         job.qualities = job.qualities or [p.key for p in active_qualities()]
         self.stats["queued"] += 1
+        await self._persist_job(job)
         await self.queue.put(job)
         log.info("queued %s job %s: %s E%s", job.kind, job.id, job.title, job.episode)
         return job.id
+
+    # ------------------------------------------------------- crash-safe queue
+    async def _persist_job(self, job: Job) -> None:
+        """Write a queued job to the database so a restart does not lose it."""
+        if not self._persist:
+            return
+        try:
+            from autoanime import db as db_module
+            payload = json.dumps({
+                "kind": job.kind,
+                "user_id": job.user_id,
+                "chat_id": job.chat_id,
+                "title": job.title,
+                "season": job.season,
+                "episode": job.episode,
+                "url": job.url,
+                "source": job.source,
+                "qualities": job.qualities,
+                "synopsis": job.synopsis,
+                "genres": job.genres,
+                "score": job.score,
+                "year": job.year,
+                "audio": job.audio,
+                "announce": job.announce,
+                "extra": {k: v for k, v in (job.extra or {}).items() if _jsonable(v)},
+                "encode": job.encode,
+            }, ensure_ascii=False)
+            await db_module.db.save_queued_job(job.id, payload)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not persist job %s: %s", job.id, exc)
+
+    async def _mark_persisted(self, job: Job, status: str) -> None:
+        if not self._persist:
+            return
+        try:
+            from autoanime import db as db_module
+            await db_module.db.mark_job_status(job.id, status)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("could not update job %s: %s", job.id, exc)
+
+    async def _drop_persisted(self, job: Job) -> None:
+        if not self._persist:
+            return
+        try:
+            from autoanime import db as db_module
+            await db_module.db.drop_queued_job(job.id)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("could not drop job %s: %s", job.id, exc)
+
+    async def recover(self) -> int:
+        """Re-queue jobs that were waiting when the process died.
+
+        Called once at start-up: jobs that were still queued are put back on
+        the queue, jobs that were in flight are restarted from the beginning.
+        Returns how many jobs were recovered.
+        """
+        try:
+            from autoanime import db as db_module
+            stale = await db_module.db.reset_stale_jobs()
+            if stale:
+                log.info("restart recovery: %d job(s) were in flight and were re-queued", stale)
+            rows = await db_module.db.list_queued_jobs("queued")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("restart recovery failed: %s", exc)
+            return 0
+        recovered = 0
+        for row in rows:
+            try:
+                data = json.loads(row["payload"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dropping unreadable job %s: %s", row.get("id"), exc)
+                await self._drop_persisted_row(row.get("id", ""))
+                continue
+            job = Job(
+                kind=data.get("kind", "episode"),
+                user_id=int(data.get("user_id") or 0),
+                chat_id=int(data.get("chat_id") or 0),
+                title=data.get("title", ""),
+                season=data.get("season", "1"),
+                episode=data.get("episode", "1"),
+                url=data.get("url", ""),
+                source=data.get("source", ""),
+                qualities=list(data.get("qualities") or []),
+                synopsis=data.get("synopsis", ""),
+                genres=list(data.get("genres") or []),
+                score=data.get("score"),
+                year=data.get("year"),
+                audio=data.get("audio", "Japanese"),
+                announce=bool(data.get("announce", True)),
+                extra=dict(data.get("extra") or {}),
+                id=str(row.get("id") or secrets.token_hex(4)),
+                encode=data.get("encode"),
+            )
+            job.extra["recovered"] = True
+            self.stats["queued"] += 1
+            await self.queue.put(job)
+            recovered += 1
+            log.info("restart recovery: re-queued %s job %s (%s E%s)",
+                     job.kind, job.id, job.title, job.episode)
+        if recovered:
+            log.info("restart recovery: %d job(s) restored", recovered)
+        return recovered
+
+    async def _drop_persisted_row(self, job_id: str) -> None:
+        try:
+            from autoanime import db as db_module
+            await db_module.db.drop_queued_job(job_id)
+        except Exception:  # noqa: BLE001
+            pass
 
     def queue_size(self) -> int:
         return self.queue.qsize() + len(self.active)
@@ -167,14 +302,17 @@ class JobManager:
         while True:
             job = await self.queue.get()
             self.active[job.id] = job
+            await self._mark_persisted(job, "running")
             try:
                 if job.kind == "manga":
                     await self._run_manga(job)
                 else:
                     await self._run_episode(job)
                 self.stats["done"] += 1
+                await self._drop_persisted(job)
             except asyncio.CancelledError:
                 job.cancelled = True
+                await self._mark_persisted(job, "queued")
                 try:
                     from autoanime.services import engines as _engines
                     _engines.terminate_all()
@@ -189,10 +327,26 @@ class JobManager:
             except Exception as exc:  # noqa: BLE001
                 self.stats["failed"] += 1
                 log.exception("job %s failed: %s", job.id, exc)
+                await self._mark_persisted(job, "failed")
                 await self._fail(job, str(exc) or type(exc).__name__)
             finally:
                 self.active.pop(job.id, None)
+                self._remember(job)
                 self.queue.task_done()
+
+    def _remember(self, job: Job) -> None:
+        """Keep a bounded history of finished jobs so the owner can act on them."""
+        try:
+            from autoanime.services.encoding_policy import RECENT_JOBS
+        except Exception:  # noqa: BLE001
+            RECENT_JOBS = 40
+        self.recent[job.id] = job
+        while len(self.recent) > RECENT_JOBS:
+            self.recent.pop(next(iter(self.recent)), None)
+
+    def recent_jobs(self, limit: int = 8) -> list[Job]:
+        """The most recently finished jobs (newest first)."""
+        return list(reversed(list(self.recent.values())))[:limit]
 
     async def _fail(self, job: Job, error: str) -> None:
         text = (
@@ -228,7 +382,7 @@ class JobManager:
     @staticmethod
     def _progress_html(job: Job, stage: str, percent: float, rows: list[tuple[str, str]],
                        note: str | None = None) -> str:
-        is_video = job.kind == "tube"
+        is_video = job.kind in ("tube", "video")
         base_rows = [
             ("🔞 Title" if is_video else "🎬 Title", escape(job.title)),
             ("🎞️ Video" if is_video else "🎞️ Episode",
@@ -284,6 +438,51 @@ class JobManager:
         engine = state.get("engine") or "unknown"
         log.info("download engine winner for %s: %s", job.title, engine)
         return str(path), {"percent": 100.0, "engine": engine}
+
+    async def _acquire_video(self, job: Job, workdir: Path, panel: LivePanel) -> str:
+        """Manhua-Bot video vendor path: page URL → yt-dlp download."""
+        from autoanime.services import video as video_service
+
+        dl_q: "queue.Queue" = queue.Queue()
+        state = {"percent": 0.0, "status": "Resolving video…", "speed": "", "file": None,
+                 "error": None, "engine": ""}
+        loop = asyncio.get_running_loop()
+
+        def worker():
+            try:
+                res = video_service.download_video(job.url, workdir, dl_q,
+                                                   title=job.extra.get("video_title") or job.title)
+                if res.get("ok"):
+                    return res
+                return {"ok": False, "error": res.get("error") or "yt-dlp download failed"}
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+
+        future = loop.run_in_executor(None, worker)
+        job.extra.setdefault("futures", []).append(future)
+        while not future.done():
+            _drain_dl(dl_q, state)
+            html = self._progress_html(
+                job, state["status"], state["percent"],
+                [("📥 Download", f"{progress_bar(state['percent'])} {state['percent']:.0f}%"),
+                 ("⚡ Speed", state["speed"] or "—"),
+                 ("🚚 Engine", _engine_label(state.get("engine"))),
+                 ("🎞️ Vendor", job.source or "video")],
+            )
+            await panel.update(html)
+            await asyncio.sleep(0.6)
+        _drain_dl(dl_q, state)
+        res = await future
+        if not res.get("ok"):
+            raise RuntimeError(state.get("error") or res.get("error") or "video download failed")
+        path = res.get("file") or state.get("file") or video_service.find_video(workdir)
+        if not path or not Path(path).exists():
+            path = video_service.find_video(workdir)
+        if not path:
+            raise RuntimeError("Download finished but no video file was found")
+        engine = res.get("engine") or state.get("engine") or "ytdlp"
+        log.info("download engine winner for %s: %s", job.title, engine)
+        return str(path), engine
 
     async def _acquire_tube(self, job: Job, workdir: Path, panel: LivePanel) -> str:
         """Tube path: resolve video page → yt-dlp download (site scraper or generic)."""
@@ -470,13 +669,15 @@ class JobManager:
 
         # ---- 1. encode every requested quality -----------------------------
         encoded: list[dict] = []
-        if not config.ENCODE_ENABLED:
-            # ENCODE=False (AutoAnimeBot): upload the source file as-is
+        do_encode = await _should_encode(job)
+        job.extra["encoded"] = bool(do_encode)
+        if not do_encode:
+            # No encoding (or ENCODE=False): upload the source file as-is.
             prof0 = get_profile(config.DEFAULT_QUALITY)
             encoded.append({"profile": prof0, "path": source_file,
                             "size": Path(source_file).stat().st_size, "ok": True})
             profiles = [prof0]
-        for i, prof in enumerate(profiles if config.ENCODE_ENABLED else [], 1):
+        for i, prof in enumerate(profiles if do_encode else [], 1):
             out = workdir / f"{sanitize_filename(f'{job.title} S{job.season}E{job.episode} {prof.label}')}.{prof.ext}"
             enc_q: "queue.Queue" = queue.Queue()
             enc_state = {"percent": 0.0, "speed": "—"}
@@ -651,7 +852,7 @@ class JobManager:
             f.get("size", 0) for f in file_rows if f.get("label") == "Original"
         )
 
-        is_video = job.kind == "tube"
+        is_video = job.kind in ("tube", "video")
         pm_html = done_card(
             title=job.title, season=job.season, episode=job.episode,
             files=file_rows, synopsis=job.synopsis, ep_key=ep_key,
@@ -761,6 +962,9 @@ class JobManager:
                         job.extra["engine"] = "aria2_cli (torrent)"
                     elif job.kind == "tube":
                         source_file, eng = await self._acquire_tube(job, workdir, panel)
+                        job.extra["engine"] = eng
+                    elif job.kind == "video":
+                        source_file, eng = await self._acquire_video(job, workdir, panel)
                         job.extra["engine"] = eng
                     else:
                         source_file, acq = await self._acquire_stream(job, workdir, panel)

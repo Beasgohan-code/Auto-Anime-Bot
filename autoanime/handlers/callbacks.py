@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from autoanime import db as db_module
-from autoanime.handlers import admin, anime, channels, manga, ongoing, posters, start, tube
+from autoanime.handlers import admin, anime, channels, manga, ongoing, owner, posters, start, tube, video
 from autoanime.handlers.common import gate_callback
 from autoanime.handlers.state import PENDING
 from autoanime.services.jobs import send_stored_quality
@@ -181,6 +181,13 @@ async def callback_router(client, callback) -> None:
             await tube.cb_download(client, callback, parts[1], parts[2], parts[3])
         elif head == "tqa" and len(parts) >= 3:
             await tube.cb_download_all(client, callback, parts[1], parts[2])
+        # Manhua-Bot video vendors
+        elif head == "vpick" and len(parts) >= 3:
+            await video.cb_pick(client, callback, parts[1], parts[2])
+        elif head == "vep" and len(parts) >= 3:
+            await video.cb_episode(client, callback, parts[1], parts[2])
+        elif head == "vback" and len(parts) >= 2:
+            await video.cb_back(client, callback, parts[1])
         # posters
         elif head == "ppick" and len(parts) >= 3:
             await posters.cb_post_pick(client, callback, parts[1], parts[2])
@@ -208,6 +215,10 @@ async def callback_router(client, callback) -> None:
             action = parts[1] if len(parts) > 1 else ""
             key = parts[2] if len(parts) > 2 else ""
             await admin.cb_admin(client, callback, action, key)
+        elif head == "own":
+            action = parts[1] if len(parts) > 1 else ""
+            key = parts[2] if len(parts) > 2 else ""
+            await owner.cb_owner(client, callback, action, key)
         else:
             await answer_cb(callback, "This button is not active anymore.", alert=False)
     except Exception as exc:  # noqa: BLE001

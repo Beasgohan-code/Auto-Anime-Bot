@@ -172,12 +172,16 @@ def done_buttons(ep_key: str, available: list[int], channel_url: str = MAIN_CHAN
 
 # ------------------------------------------------------------- info / settings
 def sources_card(manga_count: int, anime_names: list[str], manga_names: list[str],
-                 tube_names: list[str] | None = None) -> str:
+                 tube_names: list[str] | None = None,
+                 video_names: list[str] | None = None) -> str:
     tube_names = tube_names or []
+    video_names = video_names or []
     pairs = [
         ("🎬 Anime sources", f"<b>{len(anime_names)}</b>"),
         ("📚 Manga sources", f"<b>{manga_count}</b>"),
     ]
+    if video_names:
+        pairs.append(("🎞️ Video sources", f"<b>{len(video_names)}</b>"))
     if tube_names:
         pairs.append(("🔞 Tube sources", f"<b>{len(tube_names)}</b>"))
     body = (
@@ -187,6 +191,9 @@ def sources_card(manga_count: int, anime_names: list[str], manga_names: list[str
         + rich_details(f"📚 Manga sources ({manga_count})",
                        rich_list([escape(n) for n in manga_names[:60]]))
     )
+    if video_names:
+        body += rich_details(f"🎞️ Video sources ({len(video_names)})",
+                             rich_list([escape(n) for n in video_names]))
     if tube_names:
         body += rich_details(f"🔞 Tube sources ({len(tube_names)})",
                              rich_list([escape(n) for n in tube_names]))

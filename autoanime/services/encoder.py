@@ -119,7 +119,12 @@ def quality_index(profile_or_key: str | QualityProfile) -> int:
 # ffprobe
 # ---------------------------------------------------------------------------
 def probe_media(path: str | Path) -> dict:
-    """Return {duration, width, height, has_audio, vcodec} using ffprobe."""
+    """Return {duration, width, height, has_audio, vcodec} using ffprobe.
+
+    ``ffprobe`` is not always installed next to ``ffmpeg``; when it is
+    missing the metadata is read from ``ffmpeg -i`` instead, so the
+    thumbnail timestamp and the audio/video flags still work.
+    """
     info = {"duration": 0.0, "width": 0, "height": 0, "has_audio": True, "vcodec": ""}
     try:
         proc = subprocess.run(
@@ -128,11 +133,13 @@ def probe_media(path: str | Path) -> dict:
             capture_output=True, text=True, timeout=60,
         )
         if proc.returncode != 0:
-            return info
+            return _probe_with_ffmpeg(path, info)
         data = json.loads(proc.stdout or "{}")
+    except FileNotFoundError:
+        return _probe_with_ffmpeg(path, info)
     except Exception as exc:  # noqa: BLE001
         log.warning("ffprobe failed: %s", exc)
-        return info
+        return _probe_with_ffmpeg(path, info)
     try:
         info["duration"] = float((data.get("format") or {}).get("duration") or 0.0)
         for st in data.get("streams") or []:
@@ -146,6 +153,37 @@ def probe_media(path: str | Path) -> dict:
             info["has_audio"] = False
     except Exception:  # noqa: BLE001
         pass
+    return info
+
+
+_DUR_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_SIZE_RE = re.compile(r",\s*(\d{2,5})x(\d{2,5})[\s,\[]")
+_VCODEC_RE = re.compile(r"Video:\s*([A-Za-z0-9_\-]+)")
+
+
+def _probe_with_ffmpeg(path: str | Path, info: dict) -> dict:
+    """Read the media metadata with ``ffmpeg -i`` when ffprobe is missing."""
+    try:
+        proc = subprocess.run(
+            [config.FFMPEG, "-hide_banner", "-i", str(path)],
+            capture_output=True, text=True, timeout=60,
+        )
+        blob = (proc.stderr or "") + (proc.stdout or "")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ffmpeg probe failed: %s", exc)
+        return info
+    m = _DUR_RE.search(blob)
+    if m:
+        hours, minutes, seconds = m.groups()
+        info["duration"] = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    m = _SIZE_RE.search(blob)
+    if m:
+        info["width"] = int(m.group(1))
+        info["height"] = int(m.group(2))
+    m = _VCODEC_RE.search(blob)
+    if m:
+        info["vcodec"] = m.group(1)
+    info["has_audio"] = "Audio:" in blob
     return info
 
 

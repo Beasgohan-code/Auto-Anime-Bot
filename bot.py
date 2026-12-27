@@ -14,9 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-import threading
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import config
 
@@ -52,38 +50,27 @@ STARTED_AT = datetime.now(timezone.utc)
 
 
 def _start_health_server(port: int) -> None:
-    class Health(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
-            import json
-            try:
-                from autoanime.services.jobs import manager
-                from autoanime.services.tracker import tracker
-                queue_size = manager.queue_size()
-                done = manager.stats["done"]
-                failed = manager.stats["failed"]
-            except Exception:  # noqa: BLE001
-                queue_size = done = failed = 0
-                tracker = None
-            body = json.dumps({
-                "status": "ok",
-                "version": config.VERSION,
-                "uptime_s": int((datetime.now(timezone.utc) - STARTED_AT).total_seconds()),
-                "queue": queue_size,
-                "jobs_done": done,
-                "jobs_failed": failed,
-                "last_tracker_poll": getattr(tracker, "last_check", "—") if tracker else "—",
-            }).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
+    """Start the Manhua-Bot style keep-alive / health server."""
+    from autoanime.services import keepalive
+    server = keepalive.start_server(port=port)
+    globals()["_HEALTH_SERVER"] = server
 
-        def log_message(self, *args):
-            pass
 
-    srv = HTTPServer(("0.0.0.0", port), Health)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log.info("health server on :%s", port)
+async def _heartbeat_loop() -> None:
+    """Keep the keep-alive server's heartbeat fresh while the bot runs."""
+    from autoanime.services.keepalive import beat
+    while True:
+        beat()
+        await asyncio.sleep(20)
+
+
+async def _notify_service_log(app, text: str, title: str = "Service log") -> None:
+    """Post a start/stop notice to the configured log channel (never fatal)."""
+    from autoanime.services.service_log import notify_service_log
+    try:
+        await notify_service_log(app, text, title=title)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("service log failed: %s", exc)
 
 
 async def amain() -> None:
@@ -157,12 +144,40 @@ async def amain() -> None:
         except Exception as exc:  # noqa: BLE001
             log.warning("force-sub channel peer not resolved: %s", exc)
 
+    recovered = await manager.recover()
+    if recovered:
+        log.info("restart recovery: %d job(s) restored", recovered)
+
     manager.start()
     tracker.start()
     scheduler.start()
+
+    from autoanime.services import keepalive
+    from autoanime.services import emoji as emoji_service
+    from autoanime.services.vendors import vendor_counts
+    await emoji_service.load_from_db()
+    keepalive.set_ready(True)
+    keepalive.set_selftest({
+        "sites_loaded": vendor_counts().get("manhua", 0),
+        "engines_loaded": sum(vendor_counts().values()),
+        "db_ready": True,
+        "bot_username": getattr(me, "username", "") or "",
+    })
+    await _notify_service_log(app, "Service started — %s v%s" % (config.BOT_NAME, config.VERSION),
+                              title="🟢 Service started")
+    if recovered:
+        await _notify_service_log(
+            app, f"Recovered {recovered} queued job(s) after a restart.",
+            title="♻️ Service restarted")
+
+    heartbeat = asyncio.create_task(_heartbeat_loop())
     try:
         await idle()
     finally:
+        heartbeat.cancel()
+        keepalive.set_ready(False)
+        await _notify_service_log(app, "Service stopped — %s v%s" % (config.BOT_NAME, config.VERSION),
+                                  title="🔴 Service stopped")
         await scheduler.stop()
         await tracker.stop()
         await manager.stop()
@@ -170,6 +185,10 @@ async def amain() -> None:
             await app.stop()
         except Exception:  # noqa: BLE001
             pass
+        server = globals().get("_HEALTH_SERVER")
+        if server is not None:
+            from autoanime.services import keepalive as _ka
+            _ka.stop_server(server)
 
 
 if __name__ == "__main__":

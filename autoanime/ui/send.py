@@ -10,9 +10,28 @@ from richgram import rich_send, rich_edit
 log = logging.getLogger("autoanime.ui")
 
 
+def _premium(html: str) -> str:
+    """Swap registered glyphs for custom (premium) emoji where possible.
+
+    ``richgram`` strips the wrapper when the message is delivered as a
+    classic message, so a glyph with no mapping simply stays a standard
+    emoji.
+    """
+    try:
+        from autoanime.services.emoji import apply as _apply
+    except Exception:  # noqa: BLE001
+        return html
+    try:
+        return _apply(html)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("premium emoji swap failed: %s", exc)
+        return html
+
+
 async def send_card(client, chat_id: int, html: str, reply_markup=None,
                     *, reply_to: int | None = None):
     """Send a rich (or classic HTML fallback) message. Never raises."""
+    html = _premium(html)
     try:
         return await rich_send(
             client, chat_id, html,
@@ -29,6 +48,7 @@ async def send_card(client, chat_id: int, html: str, reply_markup=None,
 
 async def edit_card(client, chat_id: int, message_id: int, html: str, reply_markup=None) -> None:
     """Edit a rich/HTML card in place. Never raises."""
+    html = _premium(html)
     try:
         await rich_edit(client, chat_id=chat_id, message_id=message_id,
                         html_text=html, reply_markup=reply_markup)

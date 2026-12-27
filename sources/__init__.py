@@ -63,6 +63,95 @@ from sources.scrapers.hentaifox import HentaiFoxWebs
 from sources.scrapers.allporncomic import AllPornComicWebs
 from sources.scrapers.pornhwaz import PornhwazWebs
 
+# --- arena branch (Manhua-Bot arena/8c55d1a3-manhua-bot): 86 new sites ---
+# 21 cloned scraper families, cloned verbatim from the arena branch.
+from sources.scrapers._arena_catalog import BakkinWebs
+from sources.scrapers._arena_catalog import M8musesWebs
+from sources.scrapers._arena_catalog import ErofusWebs
+from sources.scrapers._arena_catalog import EzmangaWebs
+from sources.scrapers._arena_catalog import QimangaWebs
+from sources.scrapers._arena_catalog import HentaiclapWebs
+from sources.scrapers._arena_catalog import HentaienvyWebs
+from sources.scrapers._arena_catalog import HentaieraWebs
+from sources.scrapers._arena_catalog import HentairoxWebs
+from sources.scrapers._arena_catalog import HentaizapWebs
+from sources.scrapers._arena_catalog import NhentaitoWebs
+from sources.scrapers._arena_catalog import NhentaixxxWebs
+from sources.scrapers._arena_catalog import DankeWebs
+from sources.scrapers._arena_catalog import GuyaWebs
+from sources.scrapers._arena_catalog import HachirumiWebs
+from sources.scrapers._arena_catalog import MahoushoujobuWebs
+from sources.scrapers._arena_catalog import HentaihandWebs
+from sources.scrapers._arena_catalog import NhentaicomWebs
+from sources.scrapers._arena_catalog import M18porncomicWebs
+from sources.scrapers._arena_catalog import Manga18clubWebs
+from sources.scrapers._arena_catalog import BluelockreadWebs
+from sources.scrapers._arena_catalog import Read7deadlysinsWebs
+from sources.scrapers._arena_catalog import ReadberserkWebs
+from sources.scrapers._arena_catalog import ReadbleachmangaWebs
+from sources.scrapers._arena_catalog import ReadchainsawmanWebs
+from sources.scrapers._arena_catalog import ReadfairytailWebs
+from sources.scrapers._arena_catalog import ReadichithewitchWebs
+from sources.scrapers._arena_catalog import ReadjujutsukaisenWebs
+from sources.scrapers._arena_catalog import ReadkagurabachimangaWebs
+from sources.scrapers._arena_catalog import ReadkingdomWebs
+from sources.scrapers._arena_catalog import ReadonepieceWebs
+from sources.scrapers._arena_catalog import ReadopmWebs
+from sources.scrapers._arena_catalog import ReadsakadaysWebs
+from sources.scrapers._arena_catalog import ReadsnkWebs
+from sources.scrapers._arena_catalog import ReadsololevelingWebs
+from sources.scrapers._arena_catalog import ThetowerofgodWebs
+from sources.scrapers._arena_catalog import TokyoghoulreWebs
+from sources.scrapers._arena_catalog import ArcrelightWebs
+from sources.scrapers._arena_catalog import AssortedscansWebs
+from sources.scrapers._arena_catalog import M1mangaWebs
+from sources.scrapers._arena_catalog import MangafoxWebs
+from sources.scrapers._arena_catalog import MangahereWebs
+from sources.scrapers._arena_catalog import MangahubioWebs
+from sources.scrapers._arena_catalog import MangakakalotfunWebs
+from sources.scrapers._arena_catalog import ManganelWebs
+from sources.scrapers._arena_catalog import MangaonlinefunWebs
+from sources.scrapers._arena_catalog import MangapandaWebs
+from sources.scrapers._arena_catalog import MangareadersiteWebs
+from sources.scrapers._arena_catalog import MangatodayWebs
+from sources.scrapers._arena_catalog import OnemangainfoWebs
+from sources.scrapers._arena_catalog import ComizyWebs
+from sources.scrapers._arena_catalog import MangakioWebs
+from sources.scrapers._arena_catalog import ToontopWebs
+from sources.scrapers._arena_catalog import MangaclubWebs
+from sources.scrapers._arena_catalog import ManhuarmtlWebs
+from sources.scrapers._arena_catalog import MtlmangaWebs
+from sources.scrapers._arena_catalog import D34donescanWebs
+from sources.scrapers._arena_catalog import ChifatongWebs
+from sources.scrapers._arena_catalog import MoonlighttlWebs
+from sources.scrapers._arena_catalog import KencomicsWebs
+from sources.scrapers._arena_catalog import RenascansWebs
+from sources.scrapers._arena_catalog import M1punchmanWebs
+from sources.scrapers._arena_catalog import ExiledheavyknightWebs
+from sources.scrapers._arena_catalog import KaijimangaWebs
+from sources.scrapers._arena_catalog import MaidsamaWebs
+from sources.scrapers._arena_catalog import RuridragonWebs
+from sources.scrapers._arena_catalog import ChochoxWebs
+from sources.scrapers._arena_catalog import VercomicspornoWebs
+from sources.scrapers._arena_catalog import VermangaspornoWebs
+from sources.scrapers._arena_catalog import DivascansWebs
+from sources.scrapers._arena_catalog import DrakecomicWebs
+from sources.scrapers._arena_catalog import ElftoonWebs
+from sources.scrapers._arena_catalog import KaynscansWebs
+from sources.scrapers._arena_catalog import NoveldexWebs
+from sources.scrapers._arena_catalog import ValirscansWebs
+from sources.scrapers._arena_catalog import Manga18meWebs
+from sources.scrapers._arena_catalog import Manhwa18ccWebs
+from sources.scrapers._arena_catalog import ManhwausnetWebs
+from sources.scrapers._arena_catalog import Readmanga18Webs
+from sources.scrapers._arena_catalog import ClanmanhwaWebs
+from sources.scrapers._arena_catalog import HarimangaWebs
+from sources.scrapers._arena_catalog import HarimangausWebs
+from sources.scrapers._arena_catalog import KunmangacoukWebs
+from sources.scrapers._arena_catalog import KunmangaonlineWebs
+from sources.scrapers._arena_catalog import ZinmangaartWebs
+from sources.scrapers._arena_catalog import ZinmanganetWebs
+
 __all__ = [
     # general
     "FlameComicsWebs",
@@ -112,4 +201,90 @@ __all__ = [
     "HentaiFoxWebs",
     "AllPornComicWebs",
     "PornhwazWebs",
+    "BakkinWebs",
+    "M8musesWebs",
+    "ErofusWebs",
+    "EzmangaWebs",
+    "QimangaWebs",
+    "HentaiclapWebs",
+    "HentaienvyWebs",
+    "HentaieraWebs",
+    "HentairoxWebs",
+    "HentaizapWebs",
+    "NhentaitoWebs",
+    "NhentaixxxWebs",
+    "DankeWebs",
+    "GuyaWebs",
+    "HachirumiWebs",
+    "MahoushoujobuWebs",
+    "HentaihandWebs",
+    "NhentaicomWebs",
+    "M18porncomicWebs",
+    "Manga18clubWebs",
+    "BluelockreadWebs",
+    "Read7deadlysinsWebs",
+    "ReadberserkWebs",
+    "ReadbleachmangaWebs",
+    "ReadchainsawmanWebs",
+    "ReadfairytailWebs",
+    "ReadichithewitchWebs",
+    "ReadjujutsukaisenWebs",
+    "ReadkagurabachimangaWebs",
+    "ReadkingdomWebs",
+    "ReadonepieceWebs",
+    "ReadopmWebs",
+    "ReadsakadaysWebs",
+    "ReadsnkWebs",
+    "ReadsololevelingWebs",
+    "ThetowerofgodWebs",
+    "TokyoghoulreWebs",
+    "ArcrelightWebs",
+    "AssortedscansWebs",
+    "M1mangaWebs",
+    "MangafoxWebs",
+    "MangahereWebs",
+    "MangahubioWebs",
+    "MangakakalotfunWebs",
+    "ManganelWebs",
+    "MangaonlinefunWebs",
+    "MangapandaWebs",
+    "MangareadersiteWebs",
+    "MangatodayWebs",
+    "OnemangainfoWebs",
+    "ComizyWebs",
+    "MangakioWebs",
+    "ToontopWebs",
+    "MangaclubWebs",
+    "ManhuarmtlWebs",
+    "MtlmangaWebs",
+    "D34donescanWebs",
+    "ChifatongWebs",
+    "MoonlighttlWebs",
+    "KencomicsWebs",
+    "RenascansWebs",
+    "M1punchmanWebs",
+    "ExiledheavyknightWebs",
+    "KaijimangaWebs",
+    "MaidsamaWebs",
+    "RuridragonWebs",
+    "ChochoxWebs",
+    "VercomicspornoWebs",
+    "VermangaspornoWebs",
+    "DivascansWebs",
+    "DrakecomicWebs",
+    "ElftoonWebs",
+    "KaynscansWebs",
+    "NoveldexWebs",
+    "ValirscansWebs",
+    "Manga18meWebs",
+    "Manhwa18ccWebs",
+    "ManhwausnetWebs",
+    "Readmanga18Webs",
+    "ClanmanhwaWebs",
+    "HarimangaWebs",
+    "HarimangausWebs",
+    "KunmangacoukWebs",
+    "KunmangaonlineWebs",
+    "ZinmangaartWebs",
+    "ZinmanganetWebs",
 ]

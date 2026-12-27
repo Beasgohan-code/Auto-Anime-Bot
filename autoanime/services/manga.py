@@ -44,13 +44,17 @@ def _registry() -> dict[str, dict]:
         cls = getattr(pkg, cls_name, None)
         if not isinstance(cls, type):
             continue
-        sid = cls_name.replace("Webs", "").lower()
+        # A scraper may declare its own id / display name / adult flag; the
+        # arena-branch catalog does (ids like "8muses" are not class names).
+        sid = getattr(cls, "source_id", "") or cls_name.replace("Webs", "").lower()
+        name = getattr(cls, "display_name", "") or cls_name.replace("Webs", "")
+        adult = bool(getattr(cls, "adult", False)) or sid in ADULT_SOURCES
         reg[sid] = {
             "id": sid,
-            "name": cls_name.replace("Webs", ""),
+            "name": name,
             "cls": cls,
             "instance": None,
-            "adult": sid in ADULT_SOURCES,
+            "adult": adult,
         }
     _REGISTRY = reg
     return reg

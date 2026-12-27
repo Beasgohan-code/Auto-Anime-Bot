@@ -43,6 +43,15 @@ def auto_style(text: str) -> ButtonStyle:
     return PRIMARY
 
 
+def _custom_icon(label: str) -> str | None:
+    """The custom emoji id for a button label, when one is registered."""
+    try:
+        from autoanime.services.emoji import button_icon
+    except Exception:  # noqa: BLE001
+        return None
+    return button_icon(label)
+
+
 def btn(text: str, data: str | None = None, *, url: str | None = None,
         style: str | ButtonStyle | None = None, copy: str | None = None,
         raw: bool = False) -> InlineKeyboardButton:
@@ -50,6 +59,9 @@ def btn(text: str, data: str | None = None, *, url: str | None = None,
 
     raw=True keeps the label exactly as given (titles, synopses, user text).
     copy=...  makes the button copy text (Bot API 10.x).
+    When the label starts with a glyph that has a registered custom emoji,
+    the button also carries that emoji as its icon (Telegram falls back to
+    the standard emoji in the label when the custom one is not allowed).
     """
     label = str(text) if raw else sc(text)
     st = _STYLES.get(style, style) if isinstance(style, str) else style
@@ -58,6 +70,9 @@ def btn(text: str, data: str | None = None, *, url: str | None = None,
     kw: dict = {}
     if st is not None:
         kw["style"] = st
+    icon = _custom_icon(label)
+    if icon:
+        kw["icon_custom_emoji_id"] = icon
     if url:
         kw["url"] = url
         kw.setdefault("style", PRIMARY)
