@@ -17,6 +17,7 @@ import re
 
 from anime_sources.base import (
     BaseProvider, Episode, ResolvedEpisode, SearchResult, SourceError, DEFAULT_UA,
+    probe_stream_headers,
 )
 
 # Mirror fleet — hianime rotates domains constantly ( TorrentFreak: goodbye
@@ -200,15 +201,20 @@ class HianimeSource(BaseProvider):
                 raise SourceError("Hianime: no m3u8 in embed payload")
 
             master_url = master.group(1).replace("\\/", "/")
-            # The HLS host sits behind Cloudflare: it serves the playlist to
-            # a browser request carrying the embed origin as Referer and
-            # answers everything else with 403.  The resolver already knows
-            # that Referer — it must travel with the stream, otherwise every
-            # download engine (ffmpeg, aria2, curl_cffi, yt-dlp, …) is
-            # bounced by the same challenge the resolver just passed.
-            stream_headers = {"Referer": referer}
+            # The HLS host sits behind Cloudflare: it serves the playlist
+            # only to requests with ONE specific Referer (embed origin,
+            # hianime origin or none — it varies per CDN) plus a browser
+            # UA.  Guessing used to end with every download engine 403ing
+            # on the same playlist the resolver had just fetched.  The
+            # probe verifies the candidates against the real playlist and
+            # the WINNING headers travel with the stream to the engines.
+            from urllib.parse import urljoin, urlparse
+            cdn_origin = f"{urlparse(master_url).scheme}://{urlparse(master_url).netloc}/"
+            stream_headers = probe_stream_headers(master_url, [
+                referer, "https://hianime.to/", cdn_origin, None,
+            ])
             try:
-                m3u8_body = self._get(master_url, headers={"Referer": referer})
+                m3u8_body = self._get(master_url, headers=dict(stream_headers))
                 lines = m3u8_body.splitlines()
                 for i, line in enumerate(lines):
                     if line.startswith("#EXT-X-STREAM-INF"):
@@ -216,7 +222,6 @@ class HianimeSource(BaseProvider):
                         target = lines[i + 1].strip() if i + 1 < len(lines) else ""
                         if not target:
                             continue
-                        from urllib.parse import urljoin
                         streams.append({
                             "quality": m_res.group(1) if m_res else "auto",
                             "url": urljoin(master_url, target),
@@ -243,8 +248,9 @@ class HianimeSource(BaseProvider):
                     f"Hianime: ZokoAnime failed ({zoko_err}) and MegaPlay fallback had no stream"
                 )
             streams.append({"quality": "auto", "url": data_fb["file"],
-                            "headers": ({"Referer": data_fb["referer"]}
-                                        if data_fb.get("referer") else {})})
+                            "headers": (data_fb.get("headers")
+                                        or ({"Referer": data_fb["referer"]}
+                                            if data_fb.get("referer") else {}))})
             for tr in (data_fb.get("tracks") or []):
                 if isinstance(tr, dict) and str(tr.get("kind")) == "captions" and tr.get("file"):
                     subtitles.append(tr["file"])

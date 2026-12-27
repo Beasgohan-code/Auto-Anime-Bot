@@ -25,7 +25,7 @@ from typing import Optional
 
 import requests
 
-from anime_sources.base import http_session
+from anime_sources.base import http_session, probe_stream_headers
 from bs4 import BeautifulSoup
 
 try:
@@ -276,9 +276,22 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
                 # decodable on this route — skip), or junk; only a dict with
                 # a file is usable here
                 if isinstance(src, dict) and src.get("file"):
-                    return {"file": src["file"],
+                    file_url = str(src["file"])
+                    # The CDN (hls.dramahot.top & friends) accepts the
+                    # playlist only for one specific Referer — verify the
+                    # candidates against the real playlist and hand the
+                    # winning header set to the engines.
+                    is_m3u8 = ".m3u8" in file_url
+                    headers = probe_stream_headers(
+                        file_url,
+                        [f"{base}{ep_id}/{mode}", referer,
+                         "https://hianime.to/", None],
+                        expect_m3u8=is_m3u8,
+                    )
+                    return {"file": file_url,
                             "tracks": data.get("tracks") or [],
-                            "referer": referer}
+                            "referer": referer,
+                            "headers": headers}
         except Exception as e:
             logger.debug("megaplay fallback failed on %s: %s", domain, e)
     return None

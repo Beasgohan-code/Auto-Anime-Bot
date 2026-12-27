@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from anime_sources.base import SourceError
 from anime_sources.hianime import XOR_KEY, HianimeSource
 from autoanime.services import engines
 from autoanime.services import manga as manga_service
@@ -98,7 +99,14 @@ def test_hianime_streams_carry_the_referer_the_resolver_used(monkeypatch):
 
     monkeypatch.setattr(src, "_get", fake_get)
     monkeypatch.setattr(src, "_fetch", fake_fetch)
-    # keep the MegaPlay fallback off the network
+    # keep the probe off the network and the MegaPlay fallback offline:
+    # the probe picks the first candidate when every real probe fails
+    import anime_sources.hianime as hianime_mod
+    monkeypatch.setattr(hianime_mod, "probe_stream_headers",
+                        lambda url, candidates, **kw: {
+                            "User-Agent": "TEST-UA",
+                            "Referer": candidates[0],
+                        })
     from anime_sources import megacloud
     monkeypatch.setattr(megacloud, "megaplay_fallback", lambda *a, **k: None)
 
@@ -106,6 +114,7 @@ def test_hianime_streams_carry_the_referer_the_resolver_used(monkeypatch):
     assert resolved.streams, "no stream resolved"
     for stream in resolved.streams:
         assert stream["headers"]["Referer"] == "https://megacloud.tv/"
+        assert stream["headers"]["User-Agent"] == "TEST-UA"
     assert resolved.streams[0]["url"].endswith("/1080/index.m3u8")
     # the playlist itself was fetched with the very same header
     assert any(h.get("Referer") == "https://megacloud.tv/" for h in seen_headers)
@@ -382,7 +391,8 @@ class _RefererHLSHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if self.path.endswith("master.m3u8"):
+        path = self.path.split("?")[0]      # real masters carry ?v= tokens
+        if path.endswith("master.m3u8"):
             body = ("#EXTM3U\n"
                     "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080\n"
                     "1080.m3u8\n").encode()
@@ -536,3 +546,103 @@ def test_fetch_binary_survives_a_dead_repo(tmp_path, monkeypatch):
     monkeypatch.setattr(mod.requests, "get", lambda url, **kw: FakeResp())
     monkeypatch.setattr(sys, "argv", ["fetch_binary.py", str(tmp_path / "bin")])
     assert mod.main() == 1
+
+
+# --------------------------------------------------------------------------- 8. probe
+def test_probe_stream_headers_finds_the_working_referer(referer_hls_server):
+    """The probe must verify candidates against the real playlist.
+
+    The CDN accepts exactly one Referer; the probe tries each candidate
+    and returns the header set that fetched the playlist.
+    """
+    from anime_sources.base import probe_stream_headers
+
+    winner = probe_stream_headers(
+        f"{referer_hls_server}/p/x/master.m3u8?v=1",
+        ["https://wrong-one.example/",
+         "https://wrong-two.example/",
+         f"{referer_hls_server}/",        # <- the host expects this one
+         None],
+    )
+    assert winner["Referer"] == f"{referer_hls_server}/"
+    assert winner["User-Agent"]
+
+
+def test_probe_stream_headers_best_guess_when_everything_fails():
+    """A dead host must not raise — the first candidate is the best guess."""
+    from anime_sources.base import probe_stream_headers
+
+    winner = probe_stream_headers(
+        "https://127.0.0.1:9/dead/master.m3u8",
+        ["https://first.example/", None],
+        timeout=(1, 2),
+    )
+    assert winner["Referer"] == "https://first.example/"
+    assert winner["User-Agent"]
+
+
+def test_probe_stream_headers_accepts_none_candidate(referer_hls_server):
+    """A host that serves without any Referer is handled too."""
+    import http.server
+    import threading
+
+    from anime_sources.base import probe_stream_headers
+
+    class NoRefererHandler(_RefererHLSHandler):
+        def do_GET(self):  # noqa: N802 — this CDN wants no Referer at all
+            if self.headers.get("Referer"):
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1x1\n0.m3u8\n"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NoRefererHandler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        winner = probe_stream_headers(
+            f"http://127.0.0.1:{port}/p/x/master.m3u8",
+            ["https://wrong.example/", None],
+        )
+        assert "Referer" not in winner
+        assert winner["User-Agent"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_hianime_megaplay_fallback_uses_the_probed_headers(monkeypatch):
+    """The MegaPlay/vidwish route must ship the probe's header set."""
+    from anime_sources import megacloud
+
+    embed_hash = base64.b64encode(b"https://gone.example/embed/x").decode()
+    probed = {"User-Agent": "TEST-UA", "Referer": "https://vidwish.live/stream/x"}
+
+    def fake_fetch(path, headers=None):
+        if path.startswith("/api/theme/episode/list/"):
+            return 'ep-item data-number="29" data-id="777"'
+        if path.startswith("/api/theme/episode/servers"):
+            return ('server-item data-type="sub" data-server-name="ZokoAnime" '
+                    f'data-hash="{embed_hash}"')
+        raise AssertionError(f"unexpected FETCH {path}")
+
+    src = HianimeSource()
+    monkeypatch.setattr(src, "_fetch", fake_fetch)
+    monkeypatch.setattr(src, "_get", lambda *a, **k: (_ for _ in ()).throw(
+        SourceError("embed gone")))
+    monkeypatch.setattr(megacloud, "megaplay_fallback", lambda *a, **k: {
+        "file": "https://hls.dramahot.top/p/x/master.m3u8?v=1",
+        "tracks": [], "referer": "https://vidwish.live/",
+        "headers": probed,
+    })
+
+    resolved = src.resolve("https://hianime.at/watch/one-piece-123?ep=29")
+    assert resolved.streams, "fallback stream missing"
+    stream = resolved.streams[0]
+    assert stream["url"] == "https://hls.dramahot.top/p/x/master.m3u8?v=1"
+    assert stream["headers"] == probed

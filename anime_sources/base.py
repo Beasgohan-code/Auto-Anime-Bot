@@ -206,6 +206,59 @@ def looks_like_challenge(text: str) -> bool:
     return any(m in text for m in _CHALLENGE_MARKERS)
 
 
+# ---------------------------------------------------------------------------
+#  Stream-header probe — Cloudflare-fronted HLS CDNs (hls.dramahot.top &
+#  friends) accept the playlist only for ONE specific Referer (and bounce
+#  everything else with 403).  Resolvers used to guess one Referer and hand
+#  it to the download engines unverified; when the guess was wrong every
+#  engine failed with the same 403.  The probe instead verifies each
+#  candidate against the playlist itself and returns the header set that
+#  actually worked — the engines then repeat a request that is known good.
+# ---------------------------------------------------------------------------
+def probe_stream_headers(url: str, referer_candidates: list,
+                         expect_m3u8: bool = True,
+                         timeout=(6, 15)) -> dict:
+    """Return the header set that actually fetches ``url``.
+
+    ``referer_candidates`` is an ordered list of Referer values (strings or
+    None — None means "send no Referer").  Each candidate is tried with the
+    browser UA and a Chrome TLS fingerprint until one returns a usable
+    playlist.  Never raises: when every candidate fails, the first non-null
+    Referer is returned as the best guess (the previous behaviour).
+    """
+    mod = curl_session()
+    fallback = {"User-Agent": DEFAULT_UA}
+    for candidate in referer_candidates:
+        if candidate:
+            fallback.setdefault("Referer", candidate)
+        if not url:
+            continue
+        headers = {"User-Agent": DEFAULT_UA}
+        if candidate:
+            headers["Referer"] = candidate
+        if mod is None:
+            try:
+                resp = http_session().get(url, headers=headers, timeout=timeout)
+                code = getattr(resp, "status_code", 0)
+                body = getattr(resp, "text", "") or ""
+            except Exception:  # noqa: BLE001
+                continue
+        else:
+            try:
+                resp = mod.get(url, headers=headers, timeout=timeout,
+                               impersonate="chrome124")
+                code = getattr(resp, "status_code", 0)
+                body = getattr(resp, "text", "") or ""
+            except Exception:  # noqa: BLE001
+                continue
+        if code != 200 or looks_like_challenge(body[:4000]):
+            continue
+        if expect_m3u8 and "#EXTM3U" not in body[:400] and not body.lstrip().startswith("{"):
+            continue
+        return headers
+    return fallback
+
+
 def describe_source_error(e: Exception) -> str:
     """One-line human reason a source probe failed (for /sources rows)."""
     if isinstance(e, SourceError):
