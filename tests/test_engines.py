@@ -11,6 +11,12 @@ import threading
 from pathlib import Path
 
 import pytest
+@pytest.fixture(autouse=True)
+def _allow_loopback_targets(monkeypatch):
+    """Download-mechanics tests run a real server on 127.0.0.1; the SSRF
+    guard is proven separately in tests/test_stream_url_guard.py."""
+    from anime_sources import urlsafe
+    monkeypatch.setattr(urlsafe, "assert_public_url", lambda url: url)
 
 import config
 from autoanime.services import engines

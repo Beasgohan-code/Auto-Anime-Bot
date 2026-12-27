@@ -25,6 +25,7 @@ import sys
 import subprocess
 import threading
 import time
+from urllib.parse import urljoin
 import uuid
 from pathlib import Path
 
@@ -274,6 +275,11 @@ def _fmt_bytes(n: float) -> str:
 
 
 # --------------------------------------------------------------------------- HTTP stream (range resume)
+def urlsafe_max_hops() -> int:
+    from anime_sources.urlsafe import MAX_REDIRECT_HOPS
+    return MAX_REDIRECT_HOPS
+
+
 def _download_streaming(url: str, dest: Path, headers: dict, progress_q, max_bytes: int,
                         *, use_curl: bool) -> dict:
     part = dest.with_name(dest.name + ".part")
@@ -284,15 +290,41 @@ def _download_streaming(url: str, dest: Path, headers: dict, progress_q, max_byt
         req_headers["Range"] = f"bytes={existing}-"
     started = time.time()
     try:
+        # SSRF guard: the start URL and EVERY redirect hop must be public —
+        # stream URLs come from site-adapter HTML, so a compromised site
+        # must not be able to 302 the downloader at internal endpoints
+        from anime_sources.urlsafe import assert_public_url
+        assert_public_url(url)
         if use_curl:
             from curl_cffi import requests as creq
-            resp = creq.get(url, headers=req_headers, impersonate="chrome", stream=True, timeout=40)
+            session = creq.Session()
+            resp = None
+            target = url
+            for _hop in range(urlsafe_max_hops() + 1):
+                resp = session.get(target, headers=req_headers, impersonate="chrome",
+                                   stream=True, timeout=40, allow_redirects=False)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = resp.headers.get("location") or ""
+                if not loc:
+                    break
+                target = urljoin(getattr(resp, "url", "") or target, loc)
+                assert_public_url(target)  # private hop -> RuntimeError (below)
             status, resp_headers, chunks = resp.status_code, resp.headers, resp.iter_content(65536)
         else:
             import httpx
-            client = httpx.Client(follow_redirects=True, timeout=40.0)
-            req = client.build_request("GET", url, headers=req_headers)
-            resp = client.send(req, stream=True)
+            client = httpx.Client(follow_redirects=False, timeout=40.0)
+            target = url
+            for _hop in range(urlsafe_max_hops() + 1):
+                req = client.build_request("GET", target, headers=req_headers)
+                resp = client.send(req, stream=True)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = resp.headers.get("location") or ""
+                if not loc:
+                    break
+                target = urljoin(getattr(resp, "url", "") or target, loc)
+                assert_public_url(target)
             status, resp_headers = resp.status_code, resp.headers
             chunks = resp.iter_bytes(65536)
     except Exception as exc:  # noqa: BLE001
@@ -347,6 +379,8 @@ def _download_streaming(url: str, dest: Path, headers: dict, progress_q, max_byt
                 close()
             if not use_curl and "client" in locals():
                 client.close()
+            if use_curl and "session" in locals():
+                session.close()
         except Exception:  # noqa: BLE001
             pass
 

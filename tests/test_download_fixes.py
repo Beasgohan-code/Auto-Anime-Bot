@@ -20,6 +20,12 @@ import stat
 from pathlib import Path
 
 import pytest
+@pytest.fixture(autouse=True)
+def _allow_loopback_targets(monkeypatch):
+    """Download-mechanics tests run a real server on 127.0.0.1; the SSRF
+    guard is proven separately in tests/test_stream_url_guard.py."""
+    from anime_sources import urlsafe
+    monkeypatch.setattr(urlsafe, "assert_public_url", lambda url: url)
 
 from anime_sources.base import SourceError
 from anime_sources.hianime import XOR_KEY, HianimeSource

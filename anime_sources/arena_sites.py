@@ -151,6 +151,13 @@ def _request(method: str, url: str, base: str = "", timeout: Any = 15, **kw) -> 
     if not _fetchable_url(url):
         _note_fetch(False)
         return None
+    try:
+        from anime_sources.urlsafe import assert_public_url
+        assert_public_url(url)
+    except Exception:  # noqa: BLE001  (UnsafeUrlError + import issues)
+        log.debug("blocked non-public fetch target: %s", url)
+        _note_fetch(False)
+        return None
     headers = {**BASE_HEADERS, **kw.pop("headers", {})}
     if base:
         headers["Referer"] = base
@@ -158,9 +165,28 @@ def _request(method: str, url: str, base: str = "", timeout: Any = 15, **kw) -> 
         limit: Any = tuple(timeout)
     else:
         limit = (min(5, timeout), timeout)
+    from anime_sources.urlsafe import follow_redirects, UnsafeUrlError
+
+    def _one_hop(target: str):
+        try:
+            return getattr(_session(), method)(
+                target, headers=headers, timeout=limit,
+                allow_redirects=False, **kw)
+        except Exception as exc:
+            log.debug("%s %s failed: %r", method.upper(), target, exc)
+            return None
+
     for attempt in (0, 1):
         try:
-            resp = getattr(_session(), method)(url, headers=headers, timeout=limit, **kw)
+            # redirects are followed MANUALLY so every hop is validated —
+            # an external site must not be able to 302 the bot at
+            # loopback / link-local / metadata endpoints
+            resp = follow_redirects(url, _one_hop)
+        except UnsafeUrlError:
+            # a policy block is not a transient fault — never retried
+            log.debug("blocked non-public redirect target from %s", url)
+            _note_fetch(False)
+            return None
         except Exception as exc:
             log.debug("%s %s failed: %r", method.upper(), url, exc)
             if attempt == 0:
@@ -168,7 +194,11 @@ def _request(method: str, url: str, base: str = "", timeout: Any = 15, **kw) -> 
                 continue
             _note_fetch(False)
             return None
-        if getattr(resp, "status_code", None) in _RETRY_STATUSES and attempt == 0:
+        status = getattr(resp, "status_code", None)
+        if status is None and attempt == 0:
+            time.sleep(0.25)
+            continue
+        if status in _RETRY_STATUSES and attempt == 0:
             time.sleep(_retry_delay(resp))
             continue
         if getattr(resp, "status_code", None) != 200:

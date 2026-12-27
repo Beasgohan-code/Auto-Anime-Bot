@@ -141,7 +141,7 @@ def _patch_build(monkeypatch, urls, blobs):
 
 
 def test_build_chapter_reports_skipped_pages(tmp_path, monkeypatch):
-    urls = [f"https://s/{i}.jpg" for i in range(4)]
+    urls = [f"https://93.184.216.34/{i}.jpg" for i in range(4)]
     blobs = {urls[0]: _jpg(1), urls[1]: None, urls[2]: _jpg(3), urls[3]: _jpg(4)}
     _patch_build(monkeypatch, urls, blobs)
 
@@ -156,7 +156,7 @@ def test_build_chapter_reports_skipped_pages(tmp_path, monkeypatch):
 
 
 def test_build_chapter_fails_when_chapter_is_incomplete(tmp_path, monkeypatch):
-    urls = [f"https://s/{i}.jpg" for i in range(4)]
+    urls = [f"https://93.184.216.34/{i}.jpg" for i in range(4)]
     blobs = {u: None for u in urls}
     blobs[urls[0]] = _jpg(1)  # 3 of 4 pages missing
     _patch_build(monkeypatch, urls, blobs)
@@ -172,7 +172,7 @@ def test_build_chapter_fails_when_chapter_is_incomplete(tmp_path, monkeypatch):
 
 
 def test_build_chapter_spool_cleaned_even_when_build_fails(tmp_path, monkeypatch):
-    urls = [f"https://s/{i}.jpg" for i in range(2)]
+    urls = [f"https://93.184.216.34/{i}.jpg" for i in range(2)]
     _patch_build(monkeypatch, urls, {u: _jpg(i + 1) for i, u in enumerate(urls)})
 
     def boom(*a, **kw):
@@ -193,8 +193,8 @@ def test_build_chapter_spool_cleaned_even_when_build_fails(tmp_path, monkeypatch
 def test_fetch_pages_dedupes_and_caps(monkeypatch):
     import sources.compat as compat
 
-    raw = ["https://s/1.jpg", "https://s/1.jpg", "https://s/2.jpg",
-           "not-a-url", "ftp://s/3.jpg"] + [f"https://s/{i}.jpg" for i in range(300)]
+    raw = ["https://93.184.216.34/1.jpg", "https://93.184.216.34/1.jpg", "https://93.184.216.34/2.jpg",
+           "not-a-url", "ftp://s/3.jpg"] + [f"https://93.184.216.34/{i}.jpg" for i in range(300)]
 
     async def fake_resolve(scraper, chapter, series=None, timeout=60):
         return raw
@@ -208,7 +208,7 @@ def test_fetch_pages_dedupes_and_caps(monkeypatch):
     pages = _run(run())
     assert len(pages) == len(set(pages)), "duplicates must be removed, order kept"
     assert len(pages) <= manga_service.config.MANGA_MAX_PAGES
-    assert pages[0] == "https://s/1.jpg" and pages[1] == "https://s/2.jpg"
+    assert pages[0] == "https://93.184.216.34/1.jpg" and pages[1] == "https://93.184.216.34/2.jpg"
 
 
 # ------------------------------------------------------------------ download guards
@@ -239,13 +239,13 @@ def _noop_sem():
 
 def test_download_image_rejects_html_page(monkeypatch):
     client = FakeClient(FakeResp(content=_jpg(), ctype="text/html"))
-    res = _run(manga_service._download_image(client, "https://s/1.jpg", _noop_sem()))
+    res = _run(manga_service._download_image(client, "https://93.184.216.34/1.jpg", _noop_sem()))
     assert res is None
 
 
 def test_download_image_accepts_octet_stream():
     client = FakeClient(FakeResp(content=_jpg(), ctype="application/octet-stream"))
-    res = _run(manga_service._download_image(client, "https://s/1.jpg", _noop_sem()))
+    res = _run(manga_service._download_image(client, "https://93.184.216.34/1.jpg", _noop_sem()))
     assert res == client._resp.content
 
 
@@ -253,11 +253,11 @@ def test_download_image_rejects_oversized_page(monkeypatch):
     big = b"\\0" * (21 * 1024 * 1024)
     monkeypatch.setattr(manga_service.config, "MANGA_MAX_PAGE_MB", 20)
     client = FakeClient(FakeResp(content=big))
-    res = _run(manga_service._download_image(client, "https://s/1.jpg", _noop_sem()))
+    res = _run(manga_service._download_image(client, "https://93.184.216.34/1.jpg", _noop_sem()))
     assert res is None
 
 
 def test_download_image_rejects_error_status():
     client = FakeClient(FakeResp(status=404, content=_jpg()))
-    res = _run(manga_service._download_image(client, "https://s/1.jpg", _noop_sem()))
+    res = _run(manga_service._download_image(client, "https://93.184.216.34/1.jpg", _noop_sem()))
     assert res is None

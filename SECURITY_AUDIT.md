@@ -27,12 +27,8 @@
 These two findings from `MASTER_AUDIT.md` were explicitly deferred and
 must not be re-introduced without direction:
 
-1. **SSRF / URL validation** — `_fetchable_url()` (arena_sites) still
-   validates scheme + netloc only; redirect destinations are not
-   re-validated. The bot is a consumer of its own configured catalogue
-   sites, but a defence-in-depth pass (private/loopback/link-local
-   rejection, DNS-resolve validation, redirect re-check) was specified as
-   audit item A2 and skipped.
+1. ~~SSRF / URL validation~~ — **implemented** (owner re-activated the
+   item); see "Outbound URL / redirect hardening" below.
 2. **Diagnostics endpoints** — `/health`, `/ready`, `/selftest` on the
    keepalive server remain unauthenticated (audit item A5); `/live`
    is intentionally public/minimal.
@@ -49,6 +45,36 @@ must not be re-introduced without direction:
 - Per-quality durable intent rows + verified upload responses prevent
   duplicate publishing after a crash (Phase 2).
 - Completion state (`mark_uploaded`) lists only verified qualities.
+
+## Outbound URL / redirect hardening (A2 — implemented)
+
+`anime_sources/urlsafe.py` is the single gate for outbound fetches:
+
+- `assert_public_url(url)` — well-formed http(s) only, no embedded
+  credentials, host must be a public IP literal or a name whose DNS
+  resolutions are ALL public (blocks `127.0.0.1`, `10/8`, `172.16/12`,
+  `192.168/16`, `169.254.169.254` metadata, `100.64/10`, ULA/link-local
+  v6, multicast, localhost-style names, unresolvable hosts).
+- `follow_redirects(start, hop_fn)` — redirects are followed MANUALLY,
+  every hop re-validated; >5 hops or one non-public hop stops the chain
+  (non-public raises `UnsafeUrlError` so callers can distinguish policy
+  blocks from transient faults and never retry them).
+- `anime_sources/arena_sites._request` (every site adapter) gates the
+  start URL, follows redirects manually, and treats a blocked hop as a
+  hard failure (no retry).
+- `autoanime/services/manga.py::_download_image` gates every page URL.
+- `autoanime/services/engines.py::_download_streaming` (http/curl_cffi
+  engines) gates the start URL and follows redirects manually with a
+  persistent session (cookies preserved across hops).
+- Known residual risk (documented, not closed): the resolve→connect
+  race (DNS rebinding between validation and connection) is not fully
+  eliminated — closing it requires pinning the resolved IP onto the
+  socket, which `requests`/`httpx`/`curl_cffi` transports do not
+  expose. aria2c/ytdlp subprocess engines run their own network stacks
+  and are not hop-gated.
+- Tests: `tests/test_url_safety.py` (27) + `tests/test_stream_url_guard.py`
+  (5). Download-mechanics tests stub the gate to use their loopback
+  fixtures (`tests/test_engines.py`, `tests/test_download_fixes.py`).
 
 ## Test coverage (security-relevant)
 

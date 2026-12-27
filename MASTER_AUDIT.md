@@ -5,14 +5,14 @@ audit time). Every finding below was **re-verified against the source** before
 being accepted; the fix status tracks this branch.
 
 Scope note (owner direction, 2026-12): **Phase 4 of the remediation plan was
-skipped** — adult-content sources stay in the product and A2/A5 (URL
-validation, diagnostics auth) are deferred with it. A1/A6/A5 statuses below
-reflect that direction.
+skipped** — adult-content sources stay in the product. The owner later
+re-activated the security item: A2 is now implemented (see below); A1/A5
+remain skipped.
 
 | # | Finding | Severity | Status |
 |---|---------|----------|--------|
 | A1 | Adult-content modules/registrations ship in the source registries | **Critical** | ⏸️ skipped — owner direction (adult content stays; removal work was reverted) |
-| A2 | `_fetchable_url()` lacks destination/redirect validation (SSRF) | **Critical** | ❌ open — deferred with the skipped Phase 4 |
+| A2 | `_fetchable_url()` lacks destination/redirect validation (SSRF) | **Critical** | ✅ fixed — `anime_sources/urlsafe.py` gate on every fetch + validated manual redirects |
 | A3 | Cancelled worker calls global `terminate_all()` — kills other jobs' processes | **Critical** | ✅ fixed (Phase 1: job-scoped termination) |
 | A4 | `_safe_cleanup()` deletes the work dir while futures may still run | **Critical** | ✅ fixed (Phase 1: defer-and-retry lifecycle) |
 | A5 | `/selftest` + detailed `/health` exposed without auth | Medium | ❌ open — deferred with the skipped Phase 4 |
@@ -246,11 +246,21 @@ providers are searched unfiltered — regression-tested). Stale DB keys
 and crafted callbacks cannot select sites outside the universe.
 Tests: `tests/test_site_selection.py` (10).
 
-## A2 / A5 — skipped phase (owner direction)
+## A2 — outbound URL / redirect hardening (implemented)
 
-`_fetchable_url()` still validates scheme+netloc only, and `/selftest`,
-`/health`, `/ready` remain unauthenticated. Both were scheduled for Phase 4,
-which the owner explicitly skipped; do not re-introduce without direction.
+`anime_sources/urlsafe.py` gates every outbound fetch: public-destination
+validation (IP literals + DNS resolution), no credential URLs, and manual
+redirect following with per-hop re-validation in `arena_sites._request`,
+manga page downloads and the http/curl_cffi stream engines. Policy blocks
+are never retried. Residual documented risk: resolve→connect rebinding
+race; aria2c/ytdlp subprocess engines run their own stacks. Details in
+`SECURITY_AUDIT.md`. Tests: `tests/test_url_safety.py` (27),
+`tests/test_stream_url_guard.py` (5).
+
+## A5 — diagnostics auth (still deferred)
+
+`/selftest`, `/health`, `/ready` remain unauthenticated; the owner has not
+re-activated this item.
 
 ## A7 — Recovery regressions
 

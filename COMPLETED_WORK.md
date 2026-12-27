@@ -27,6 +27,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## Outbound URL / redirect hardening phase (A2)
+
+- `anime_sources/urlsafe.py`: public-destination validation + manual
+  validated redirects; wired into every arena fetch, manga page
+  downloads, and the http/curl_cffi stream engines; blocked hops never
+  retried. Tests: 32. See `SECURITY_AUDIT.md`.
+
 ## A6 canonical selection phase
 
 - One canonical site-selection/count system (`resolve_site_selection`);

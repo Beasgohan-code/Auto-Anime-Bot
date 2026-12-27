@@ -308,6 +308,12 @@ async def _download_image(client: httpx.AsyncClient, url: str, sem: asyncio.Sema
                           referer: str = "") -> bytes | None:
     async with sem:
         try:
+            from anime_sources.urlsafe import assert_public_url
+            try:
+                await asyncio.to_thread(assert_public_url, url)
+            except Exception:  # noqa: BLE001
+                log.debug("blocked non-public page host: %s", url)
+                return None
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
             if referer:
                 headers["Referer"] = referer
