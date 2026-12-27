@@ -101,6 +101,19 @@ Audit findings (all verified fixed or correct):
    "not active anymore" instead of hanging; exceptions answer with an
    alert and are reported via `report_error`.
 
+## No-silent-death guarantee (post-audit, user-reported)
+
+A user hit `/start` → **no reply**. Root cause: `home_card` formatted its
+counts with `.format()` over a concatenated atom that included the
+already-substituted f-string — any Telegram first name containing `{` or
+`}` crashed the card (`KeyError`), the dispatcher swallowed the exception,
+and the user got silence. Fixed: all segments are f-strings now (no
+re-scan), and a 54-command smoke test (`tests/test_command_smoke.py`)
+calls **every** registered handler and asserts it actually replies. The
+command/text dispatchers now also send the user a visible "❌ Command
+failed" card before reporting to the owner — a handler failure can never
+be silent again.
+
 ## `/cancel` (audit issue)
 
 `/cancel` previously cleared pending input and stopped broadcasts but did

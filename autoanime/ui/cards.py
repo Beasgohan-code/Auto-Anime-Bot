@@ -42,12 +42,15 @@ def home_card(name: str, user_name: str, stats: dict) -> str:
     sites = int(stats.get("anime_sites", 0) or 0)
     qualities = len(QUALITIES)
     styles = _poster_style_count()
+    # all segments are f-strings — a .format() on the concatenated atom
+    # re-scanned the ALREADY-substituted user name and crashed /start for
+    # anyone whose Telegram name contains '{' or '}'
     body = (
         f"<p>Hey <b>{escape(user_name)}</b> 👋 — welcome to <b>{escape(name)}</b>.</p>"
-        "<blockquote expandable>Search anime across <b>{sites} sites</b>, download "
-        "manhua as PDF/CBZ, grab <b>{qualities} qualities</b> of every episode, make "
-        "posters in {styles} styles, and auto-post new episodes to your "
-        "channel.</blockquote>".format(sites=sites, qualities=qualities, styles=styles)
+        f"<blockquote expandable>Search anime across <b>{sites} sites</b>, download "
+        f"manhua as PDF/CBZ, grab <b>{qualities} qualities</b> of every episode, make "
+        f"posters in {styles} styles, and auto-post new episodes to your "
+        f"channel.</blockquote>"
         + rich_kv_table([
             ("🎬 Anime sources", str(stats.get("anime_sources", 0))),
             ("🏙️ Anime sites", str(stats.get("anime_sites", 0))),
