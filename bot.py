@@ -50,7 +50,7 @@ STARTED_AT = datetime.now(timezone.utc)
 
 
 def _start_health_server(port: int) -> None:
-    """Start the Manhua-Bot style keep-alive / health server."""
+    """Start the keep-alive / health server."""
     from autoanime.services import keepalive
     server = keepalive.start_server(port=port)
     globals()["_HEALTH_SERVER"] = server

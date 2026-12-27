@@ -1,4 +1,4 @@
-"""Manhua-Bot arena-branch site catalog (89 sites, 21 scraper families).
+"""Upstream-reference site catalog (89 sites, 21 scraper families).
 
 Each class binds one real site to the arena scraper family it uses
 (Bakkin, EroMuse, EZManhwa, GalleryAdults, Guya, HentaiHand, Manga18,
@@ -6,9 +6,9 @@ MangaCatalog, MangaAdventure, MangaHub, MangaK, MangaVerse, Manhuarm,
 Monochrome, MoonlightTL, RenaScans, SoloManga, VerComics, VineTheme,
 YiiMadara, ZinMangaArt).
 
-Vendored from Beasgohan-code/Manhua-Bot, branch arena/8c55d1a3-manhua-bot
+Extracted from an upstream reference implementation (GPL-3.0 — see LICENSES/NOTICE).
 (GPL-3.0).  The site URLs and constructor options are taken verbatim from
-that branch's ``manhua/engine.py`` so the cloned sites keep working.
+the upstream reference implementation so the catalogue sites keep working.
 
 ``source_id`` / ``display_name`` / ``adult`` are read by
 ``autoanime.services.manga`` when it builds the source registry.

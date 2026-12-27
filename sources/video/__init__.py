@@ -1,6 +1,7 @@
-# Manhua-Bot - video source registry
+# Upstream reference - video source registry
 #
-# Vendored from Beasgohan-code/Manhua-Bot (GPL-3.0) — the upstream project
+# Extracted from an upstream reference implementation (GPL-3.0, see LICENSES/NOTICE) —
+# the upstream project
 # this bot's manhua scrapers came from.  Kept as a separate package so the
 # video vendors (anime + adult sites) are discoverable next to the manhua
 # vendors in `sources/scrapers/`.

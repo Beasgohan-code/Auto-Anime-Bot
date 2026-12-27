@@ -1,4 +1,4 @@
-# Manhua-Bot - Doujins.com (adult)
+# Upstream reference - Doujins.com (adult)
 from sources.base.scraper import Scraper
 from bs4 import BeautifulSoup
 from loguru import logger

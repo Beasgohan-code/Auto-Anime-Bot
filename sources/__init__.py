@@ -1,15 +1,15 @@
 # ============================================================================
-#  Manhua-Bot / Auto-Anime-Bot — live source registry (pass 2, health-checked)
+#  Auto-Anime-Bot — live source registry (pass 2, health-checked)
 # ============================================================================
 #  Only sources that passed the live health check (search -> series ->
 #  pages -> image download) are imported here. Dead / Cloudflare-blocked
 #  scrapers stay on disk in sources/scrapers/ but are NOT registered.
 #  Pass 3: manhwatop + pornhwaz re-enabled after the curl_cffi retest.
 #  Pass 5: flamecomics + vortexscans revived and re-enabled after live checks.
-#  Pass 5: 28 sites from the Manhua-Bot arena catalog (Madara / MangaThemesia / Yiimanga ...).
+#  Pass 5: 28 catalogue sites (Madara / MangaThemesia / Yiimanga ...).
 #  Run `python scripts/healthcheck.py` to re-test the list below.
 #
-#  Original Manhua-Bot scrapers: GPL-3.0 (Beasgohan-code/Manhua-Bot).
+#  Upstream scrapers: GPL-3.0 — see LICENSES/NOTICE.
 # ============================================================================
 
 # --- healthy: general manga / manhua / manhwa ---
@@ -26,7 +26,7 @@ from sources.scrapers.mangaread import MangaReadWebs
 from sources.scrapers.manhuaplus import ManhuaplusWebs
 from sources.scrapers.mgeko import MgekoWebs
 from sources.scrapers.manhwatop import ManhwaTopWebs
-# --- healthy (pass 5): Manhua-Bot arena catalog sites (live healthcheck passed) ---
+# --- healthy (pass 5): upstream catalogue sites (live healthcheck passed) ---
 from sources.scrapers._catalog import ZazamangaWebs
 from sources.scrapers._catalog import AthreascansWebs
 from sources.scrapers._catalog import RichtoscanWebs
@@ -63,8 +63,8 @@ from sources.scrapers.hentaifox import HentaiFoxWebs
 from sources.scrapers.allporncomic import AllPornComicWebs
 from sources.scrapers.pornhwaz import PornhwazWebs
 
-# --- arena branch (Manhua-Bot arena/8c55d1a3-manhua-bot): 86 new sites ---
-# 21 cloned scraper families, cloned verbatim from the arena branch.
+# --- upstream reference catalogue: 86 new sites ---
+# 21 scraper families extracted from the upstream reference catalogue.
 from sources.scrapers._arena_catalog import BakkinWebs
 from sources.scrapers._arena_catalog import M8musesWebs
 from sources.scrapers._arena_catalog import ErofusWebs

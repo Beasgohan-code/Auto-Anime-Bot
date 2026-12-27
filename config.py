@@ -177,15 +177,15 @@ LOG_LEVEL = _get("LOG_LEVEL", "INFO").upper()
 MAX_RESULTS = _int("MAX_RESULTS", 12)
 MANGA_SEARCH_TIMEOUT = _int("MANGA_SEARCH_TIMEOUT", 14)
 ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 30)
-# Arena anime-site catalogue (146 sites vendored from the Manhua-Bot arena
-# branch).  ANIME_SITES pins the catalogue to a subset of site keys; empty
-# means "every enabled site".
+# Arena anime-site catalogue (146 sites, extracted from an upstream
+# reference — see LICENSES/NOTICE).  ANIME_SITES pins the catalogue to a
+# subset of site keys; empty means "every enabled site".
 ANIME_SITES = [s.strip() for s in _get("ANIME_SITES", "").split(",") if s.strip()]
 ANIME_SEARCH_DEADLINE = _int("ANIME_SEARCH_DEADLINE", 12)   # seconds for the site fan-out
 MANGA_ADULT_SOURCES = _bool("MANGA_ADULT_SOURCES", False)
 ANIME_ADULT_SOURCES = _bool("ANIME_ADULT_SOURCES", False)   # adult arena anime sites
 TUBE_ENABLED = _bool("TUBE_ENABLED", True)                 # adult video-tube path (/tube)
-VIDEO_ADULT_SOURCES = _bool("VIDEO_ADULT_SOURCES", True)   # adult Manhua-Bot video vendors (/video)
+VIDEO_ADULT_SOURCES = _bool("VIDEO_ADULT_SOURCES", True)   # adult upstream video vendors (/video)
 TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube source
 
 # Premium (custom) emoji.  PREMIUM_EMOJI holds an explicit glyph → id map

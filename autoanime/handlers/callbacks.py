@@ -194,7 +194,7 @@ async def callback_router(client, callback) -> None:
             await tube.cb_download(client, callback, parts[1], parts[2], parts[3])
         elif head == "tqa" and len(parts) >= 3:
             await tube.cb_download_all(client, callback, parts[1], parts[2])
-        # Manhua-Bot video vendors
+        # Upstream video vendors
         elif head == "vpick" and len(parts) >= 3:
             await video.cb_pick(client, callback, parts[1], parts[2])
         elif head == "vep" and len(parts) >= 3:

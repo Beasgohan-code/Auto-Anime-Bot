@@ -1,6 +1,6 @@
 """Keep the bot awake on hosts that sleep (Render & friends).
 
-Adapted from ``keep_alive.py`` in Beasgohan-code/Manhua-Bot, branch
+Adapted from an upstream keep-alive implementation (GPL-3.0 — see ``LICENSES/NOTICE``).
 ``arena/8c55d1a3-manhua-bot`` (GPL-3.0).  The upstream file also proxies
 ``/app`` and ``/api/*`` to its own ``manhua.webapp`` Mini App; that
 dependency does not exist here, so the delegation is dropped and the

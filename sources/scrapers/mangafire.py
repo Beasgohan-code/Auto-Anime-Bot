@@ -1,4 +1,4 @@
-# Manhua-Bot - MangaFire
+# Upstream reference - MangaFire
 from sources.base.scraper import Scraper
 from bs4 import BeautifulSoup
 from loguru import logger

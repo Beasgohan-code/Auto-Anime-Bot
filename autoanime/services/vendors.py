@@ -5,7 +5,7 @@ Four families, all reachable from one panel:
   anime   in-process resolvers (``anime_sources``) that resolve an episode
           down to a direct stream URL (hianime, allanime, animegg, aniwave…)
   manhua  chapter scrapers (``sources/scrapers``) that hand back page images
-  video   vendors vendored from Beasgohan-code/Manhua-Bot (``sources/video``):
+  video   vendors extracted from an upstream reference (``sources/video``):
           sites with searchable episodes and a playable page URL
   tube    adult video-tube sites (``tube_sources``)
 

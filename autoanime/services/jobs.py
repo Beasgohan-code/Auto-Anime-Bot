@@ -440,7 +440,7 @@ class JobManager:
         return str(path), {"percent": 100.0, "engine": engine}
 
     async def _acquire_video(self, job: Job, workdir: Path, panel: LivePanel) -> str:
-        """Manhua-Bot video vendor path: page URL → yt-dlp download."""
+        """Upstream video vendor path: page URL → yt-dlp download."""
         from autoanime.services import video as video_service
 
         dl_q: "queue.Queue" = queue.Queue()

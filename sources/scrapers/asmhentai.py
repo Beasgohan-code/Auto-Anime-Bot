@@ -1,4 +1,4 @@
-# Manhua-Bot - AsmHentai (adult)
+# Upstream reference - AsmHentai (adult)
 from sources.base.scraper import Scraper
 from bs4 import BeautifulSoup
 from loguru import logger

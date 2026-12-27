@@ -1,7 +1,8 @@
-# Vendored from Beasgohan-code/Manhua-Bot (GPL-3.0) — the upstream
+# Extracted from an upstream reference implementation (GPL-3.0, see LICENSES/NOTICE) —
+# the upstream
 # project this bot's manhua scrapers came from.
 
-# Manhua-Bot - Normal (SFW) anime video sources
+# Upstream reference - Normal (SFW) anime video sources
 
 from __future__ import annotations
 

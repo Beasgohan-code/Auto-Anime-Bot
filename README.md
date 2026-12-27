@@ -6,7 +6,13 @@ A fresh, rich-UI Telegram bot that **searches anime & manhua, downloads new epis
 >
 > **Pass 2 update:** dead sources were removed, new sources were added (Anikoto, AnimeSalt, HentaiFox, AllPornComic), features were ported from all three reference bots, and the repo is now Ruff-clean with pytest + selfcheck green. See [Pass 2](#-pass-2--source-health-reference-features-test-mode).
 >
-> **Upstream merge:** the `Beasgohan-code/Manhua-Bot` `arena` branch was cloned in — **21 more scraper families / 86 new sites**, the **14-site video vendor package** (`/video`), a **keep-alive server** with `/health` `/ready` `/selftest` and optional self-ping, **premium (custom) Telegram emoji**, an **owner-only `/Owner` panel**, **owner-only encoding** (everyone else gets the original file), **service start/stop logs** and a **crash-safe job queue** that survives restarts. See [Upstream merge](#-upstream-merge).
+> **Upstream integration:** extracted from a reference implementation and wired
+> natively — **21 more scraper families / 86 new sites**, the **14-vendor video
+> package** (`/video`), a **keep-alive server** with `/health` `/ready` `/selftest`
+> and optional self-ping, **premium (custom) Telegram emoji**, an **owner-only
+> `/Owner` panel**, **owner-only encoding** (everyone else gets the original
+> file), **service start/stop logs** and a **crash-safe job queue** that survives
+> restarts. See [Upstream integration](#-upstream-integration).
 >
 > **Pass 5 update:** a download **engine layer** (yt-dlp, aria2 RPC, aria2 CLI, curl_cffi, HTTP range-resume, FFmpeg HLS) with fallback order, per-engine health stats and the admin `/engines` view; revived sources (FlameComics, VortexScans, AniWave); **28 new manga sites** from the site catalog; and one merged `LICENSES/NOTICE` file. See [Pass 5](#-pass-5--download-engines-revived-sources-more-sites).
 >
@@ -446,11 +452,12 @@ Pulled from the project's site catalog (arena branch): 251 candidate sites acros
 
 ---
 
-## 🧩 Upstream merge
+## 🧩 Upstream integration
 
-Everything in this section was ported from
-[`Beasgohan-code/Manhua-Bot`](https://github.com/Beasgohan-code/Manhua-Bot),
-branch `arena/8c55d1a3-manhua-bot` (GPL-3.0 — see `LICENSES/NOTICE`).
+The features in this section were extracted from an upstream reference
+implementation,
+[`Beasgohan-code/Manhua-Bot`](https://github.com/Beasgohan-code/Manhua-Bot)
+(GPL-3.0 — see `LICENSES/NOTICE`), and adapted to this bot's architecture.
 
 ### 🎬 146 anime sites
 
@@ -523,8 +530,8 @@ python scripts/healthcheck.py --anime                # legacy providers + the ca
 | `yiimadara` | Manga18.me, Manhwa18.cc, ManhwaUS.net, ReadManga18 🔞 |
 | `zinmangaart` | ZinManga.art / .net, ClanManhwa, HariManga, KunManga |
 
-The site URLs and constructor options come verbatim from the upstream
-`manhua/engine.py`, so the cloned sites behave exactly as they do there.
+The site URLs and constructor options come from the upstream reference
+implementation, so the catalogue sites behave exactly as they do there.
 The registry lives in `sources/scrapers/_arena_catalog.py`; every class
 carries `source_id`, `display_name` and `adult`, which
 `autoanime/services/manga.py` reads when it builds the source list
@@ -892,7 +899,7 @@ autoanime/services/engines.py  Download engine layer (fallback order + health st
 tube_sources/               Tube registry: base, 12 site scrapers, generic yt-dlp fallback
 cantarella/                 Anikoto + AnimeSalt clients
 sources/                    Manga scrapers + theme families + catalog (131 active)
-sources/scrapers/_arena_catalog.py  86 sites cloned from the upstream arena branch
+sources/scrapers/_arena_catalog.py  86 catalogue sites (upstream reference)
 sources/video/              Upstream video vendor package (14 vendors)
 LICENSES/NOTICE             Merged third-party notices and license texts
 Templates/ + dataset.py + chname.py   14 poster styles

@@ -1,4 +1,4 @@
-# Vendored from Beasgohan-code/Manhua-Bot, branch arena/8c55d1a3-manhua-bot
+# Extracted from an upstream reference implementation (GPL-3.0 — see LICENSES/NOTICE).
 # (GPL-3.0) — the upstream project this bot's manhua scrapers came from.
 
 """VineTheme sites: Next.js (React Server Components) readers.

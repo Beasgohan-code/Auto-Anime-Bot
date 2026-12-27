@@ -1,7 +1,7 @@
-"""Manhua-Bot video-vendor handlers: search → series → episode → yt-dlp job.
+"""Upstream video-vendor handlers: search → series → episode → yt-dlp job.
 
 The vendors come from ``sources/video/`` (vendored from
-``Beasgohan-code/Manhua-Bot``).  Download and the 5-quality encode pipeline
+an upstream reference — see ``LICENSES/NOTICE``).  Download and the 5-quality encode pipeline
 are the ones the anime side already uses.
 """
 

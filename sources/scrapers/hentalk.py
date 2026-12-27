@@ -1,4 +1,4 @@
-# Manhua-Bot - Hentalk (adult)
+# Upstream reference - Hentalk (adult)
 from sources.scrapers._madara import MadaraBase
 
 class HentalkWebs(MadaraBase):

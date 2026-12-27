@@ -49,7 +49,7 @@ EXPECTED_MANGA = {
 }
 EXPECTED_ANIME = ["hianime", "anikoto", "animesalt", "animegg", "aniwave"]
 
-# Sites cloned from the Manhua-Bot arena branch (21 scraper families).
+# Sites extracted from the upstream reference catalogue (21 scraper families).
 ARENA_MANGA = {
     "bakkin",
     "8muses", "erofus",

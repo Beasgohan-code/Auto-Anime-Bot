@@ -1,6 +1,6 @@
 # Render blueprint for Auto-Anime-Bot.
 #
-# The bot keeps itself alive with the Manhua-Bot style keep-alive server
+# The bot keeps itself alive with a keep-alive server
 # (autoanime/services/keepalive.py).  Render polls /health for readiness
 # and restarts the service when the heartbeat goes stale.
 services:

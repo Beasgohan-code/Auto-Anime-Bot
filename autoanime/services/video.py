@@ -1,7 +1,7 @@
-"""Manhua-Bot video vendors — search → series → episode → yt-dlp.
+"""Upstream video vendors — search → series → episode → yt-dlp.
 
 The vendors themselves live in ``sources/video/`` (vendored from
-``Beasgohan-code/Manhua-Bot``).  They only have to answer three questions:
+an upstream reference — see ``LICENSES/NOTICE``).  They only have to answer three questions:
 
     search(query)     -> [{id, title, url, cover, src, adult}]
     get_series(sid)   -> {id, title, url, cover, episodes: [...]}

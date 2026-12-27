@@ -1,4 +1,4 @@
-"""Tests for the vendored anime-site catalogue (the Manhua-Bot arena branch).
+"""Tests for the anime-site catalogue (extracted from an upstream reference).
 
 Covers the ``BaseProvider`` adapter that exposes the 146-site catalogue to
 the Telegram layer, the public-id normalisation (``provider:source-id`` with

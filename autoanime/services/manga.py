@@ -1,4 +1,4 @@
-"""Manga / manhua source service — all Manhua-Bot scrapers behind one API."""
+"""Manga / manhua source service — all upstream scrapers behind one API."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-# Manhua-Bot - PornhwazWebs (adult/manhwa)
+# Upstream reference - PornhwazWebs (adult/manhwa)
 from sources.scrapers._madara import MadaraBase
 
 class PornhwazWebs(MadaraBase):

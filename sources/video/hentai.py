@@ -1,7 +1,8 @@
-# Vendored from Beasgohan-code/Manhua-Bot (GPL-3.0) — the upstream
+# Extracted from an upstream reference implementation (GPL-3.0, see LICENSES/NOTICE) —
+# the upstream
 # project this bot's manhua scrapers came from.
 
-# Manhua-Bot - Adult video sources (gated behind /adult on)
+# Upstream reference - Adult video sources (gated behind /adult on)
 #
 # Extraction strategy, in order of preference:
 #   1. hanime-plugin yt-dlp extractors (HAnime.tv, HStream, Oppai.stream …)

@@ -5,7 +5,7 @@ Two families of providers live behind one interface:
 * the legacy in-process resolvers (``hianime``, ``anikoto``, ``animesalt``,
   ``animegg``, ``aniwave``) that speak the ``BaseProvider`` contract, and
 * the vendored **arena catalogue** (``anime_sources.arena_sites``) — 146 anime
-  sites copied from the Manhua-Bot arena branch — exposed as a single extra
+  sites extracted from an upstream reference (see ``LICENSES/NOTICE``) — exposed as a single extra
   provider (``arena``) so the Telegram layer stays unchanged.
 
 Public ids are always ``<provider>:<source-id>`` — exactly one namespace.

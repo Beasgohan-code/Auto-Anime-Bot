@@ -1,7 +1,8 @@
-# Vendored from Beasgohan-code/Manhua-Bot (GPL-3.0) — the upstream
+# Extracted from an upstream reference implementation (GPL-3.0, see LICENSES/NOTICE) —
+# the upstream
 # project this bot's manhua scrapers came from.
 
-# Manhua-Bot - Video source base classes
+# Upstream reference - Video source base classes
 #
 # A "video source" is any site that exposes searchable episodes with a
 # playable page URL. Actual stream extraction is delegated to yt-dlp

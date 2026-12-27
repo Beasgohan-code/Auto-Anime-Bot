@@ -1,4 +1,4 @@
-# Manhua-Bot - scraper interface compatibility layer
+# Upstream reference - scraper interface compatibility layer
 #
 # Two scraper generations live in sources/scrapers/:
 #

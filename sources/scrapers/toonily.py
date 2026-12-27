@@ -1,4 +1,4 @@
-# Manhua-Bot - Toonily scraper
+# Upstream reference - Toonily scraper
 
 from sources.base.scraper import Scraper
 from bs4 import BeautifulSoup

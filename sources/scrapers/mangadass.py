@@ -1,4 +1,4 @@
-# Manhua-Bot - MangaDassWebs (adult/manhwa)
+# Upstream reference - MangaDassWebs (adult/manhwa)
 from sources.scrapers._madara import MadaraBase
 
 class MangaDassWebs(MadaraBase):

@@ -1,4 +1,4 @@
-"""Tests for the Manhua-Bot integration pass.
+"""Tests for the upstream integration pass.
 
 Covers the arena site catalog, the premium (custom) emoji layer, the
 owner-only encoding policy, the owner panel, the keep-alive server and the
@@ -542,7 +542,7 @@ def test_client_patch_is_idempotent_with_send_card():
 def test_client_patch_covers_the_channel_upload_methods():
     from autoanime.ui.patch import PATCHED
 
-    # the Manhua-Bot upload paths must be covered
+    # the channel-upload paths must be covered
     for name in ("send_message", "send_photo", "send_video",
                  "send_document", "edit_message_text"):
         assert name in PATCHED, name

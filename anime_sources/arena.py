@@ -1,7 +1,7 @@
 # ============================================================================
 #  AnimeDL — Arena site adapter
 #  --------------------------------------------------------------------------
-#  The Manhua-Bot "arena" branch ships a catalogue of 146 anime sites (96 SFW
+#  The upstream reference ships a catalogue of 146 anime sites (96 SFW
 #  + 50 adult) with per-site search / series / stream adapters, health
 #  tracking and parallel search.  Those modules live in this package as
 #  ``anime_sources.arena_sites`` (catalogue) and ``anime_sources.arena_extractors``
