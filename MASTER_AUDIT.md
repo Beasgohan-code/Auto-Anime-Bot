@@ -141,6 +141,48 @@ verification remains impossible in the sandbox (no egress to the anime
 sites — E2E live stages report SKIP; no live upload verification was
 performed or claimed).
 
+## Phase 3 — Manga/manhua pipeline (implemented)
+
+### Builder correctness
+
+`build_cbz` consumed its iterable **twice** (`len(list(...))` for the
+total, then the write loop over the same object) — with a generator input
+that silently produced an **empty** CBZ. Both builders now materialize the
+page list exactly once (`_as_page_list`), so generator inputs work and
+progress totals are exact for long chapters (one tick per page, final
+pct == 100). Corrupt pages are skipped and counted; the returned count is
+the number of pages that really shipped. Tests:
+`tests/test_manga_build.py` (17).
+
+### Output validation
+
+New `_validate_chapter_file()` verifies the built file before it is
+declared good: exists, ≥1 KB, `%PDF-` magic for PDFs, openable zip with
+entries for CBZs. `build_chapter` also converts builder exceptions into a
+clean `ok=False` error (reported through the job's failure card) instead
+of leaking a raw exception, and the `.pages` disk spool is removed in a
+`finally` — it can no longer leak when the build blows up.
+
+### Missing/incomplete chapters
+
+`build_chapter` reports `skipped` alongside `pages`; a chapter missing
+more than 25% of its pages fails with "incomplete chapter: N/M pages
+failed to download" instead of shipping a broken file. The skip count is
+surfaced on the delivered card ("N pages (M skipped)") and the manga
+upload response is now verified (`messages[-1].id > 0`) before the
+"✅ Chapter sent" card — an unverifiable upload raises instead of
+pretending success.
+
+### Page download guards
+
+`fetch_pages` dedupes page URLs (order preserved) and caps the list at
+`MANGA_MAX_PAGES` (default 200) so a runaway scraper cannot fill the disk.
+`_download_image` now rejects non-200 responses, non-image content types
+(image/* or application/octet-stream only) and pages over
+`MANGA_MAX_PAGE_MB` (default 20) — corrupt-image rejection in the builders
+stays as the last line. Concurrency (semaphore 6) and disk spooling were
+already in place and are now regression-covered.
+
 ## A2 / A5 — skipped phase (owner direction)
 
 `_fetchable_url()` still validates scheme+netloc only, and `/selftest`,

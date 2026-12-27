@@ -33,6 +33,48 @@ ADULT_SOURCES = {
 
 _REGISTRY: dict[str, dict] | None = None
 
+# a chapter missing more than this share of its pages is not shippable
+_MISSING_PAGE_MAX_RATIO = 0.25
+
+
+def _validate_chapter_file(out_path: Path, fmt: str) -> str | None:
+    """Verify the built chapter is a real, non-empty PDF/CBZ.
+
+    Returns None when the file is good, otherwise a short error reason.
+    """
+    out_path = Path(out_path)
+    try:
+        size = out_path.stat().st_size
+    except OSError:
+        return "chapter file was not created"
+    if size < 1024:
+        return f"chapter file is too small ({size} B)"
+    try:
+        if (fmt or "pdf").lower() == "pdf":
+            if out_path.read_bytes()[:5] != b"%PDF-":
+                return "chapter file is not a valid PDF"
+        else:
+            with zipfile.ZipFile(out_path) as zf:
+                if not zf.namelist():
+                    return "chapter archive is empty"
+    except zipfile.BadZipFile:
+        return "chapter archive is corrupt"
+    except OSError as exc:
+        return f"chapter file unreadable: {exc}"
+    return None
+
+
+def _as_page_list(images_bytes) -> list:
+    """Materialize any iterable exactly ONCE.
+
+    ``list(iterable)`` over a generator in two places (a totals probe and
+    the write loop) silently produced an empty file — this is the one
+    place every builder gets its items from.
+    """
+    if isinstance(images_bytes, (list, tuple)):
+        return list(images_bytes)
+    return list(images_bytes)
+
 
 def _registry() -> dict[str, dict]:
     global _REGISTRY
@@ -230,7 +272,21 @@ async def fetch_pages(source_id: str, chapter: dict, series: dict) -> list[str]:
     except Exception as exc:  # noqa: BLE001
         log.warning("pages failed %s: %s", source_id, exc)
         return []
-    return [p for p in (pages or []) if isinstance(p, str) and p.startswith("http")]
+    urls = [p for p in (pages or []) if isinstance(p, str) and p.startswith("http")]
+    # dedupe preserving order — a scraper emitting one URL twice would
+    # otherwise ship a chapter with duplicated pages
+    seen: set[str] = set()
+    uniq = []
+    for u in urls:
+        if u in seen:
+            continue
+        seen.add(u)
+        uniq.append(u)
+    cap = max(1, int(config.MANGA_MAX_PAGES))
+    if len(uniq) > cap:
+        log.warning("chapter page list capped at %d (scraper returned %d)", cap, len(uniq))
+        uniq = uniq[:cap]
+    return uniq
 
 
 # ---------------------------------------------------------------------------
@@ -244,8 +300,23 @@ async def _download_image(client: httpx.AsyncClient, url: str, sem: asyncio.Sema
             if referer:
                 headers["Referer"] = referer
             r = await client.get(url, headers=headers, timeout=30, follow_redirects=True)
-            if r.status_code == 200 and len(r.content) > 500:
-                return r.content
+            if r.status_code != 200:
+                return None
+            ctype = ""
+            try:
+                ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+            except Exception:  # noqa: BLE001
+                ctype = ""
+            if ctype and not (ctype.startswith("image/") or ctype == "application/octet-stream"):
+                log.debug("page %s has non-image content-type %s", url, ctype)
+                return None
+            blob = r.content
+            if len(blob) <= 500:
+                return None
+            if len(blob) > int(config.MANGA_MAX_PAGE_MB) * 1024 * 1024:
+                log.warning("page %s exceeds %s MB — skipped", url, config.MANGA_MAX_PAGE_MB)
+                return None
+            return blob
         except Exception:  # noqa: BLE001
             return None
     return None
@@ -272,8 +343,9 @@ def build_pdf(images_bytes, out_path: Path, max_width: int = 1600,
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     written = 0
-    total = len(images_bytes) if hasattr(images_bytes, "__len__") else 0
-    for item in images_bytes:
+    items = _as_page_list(images_bytes)
+    total = len(items)
+    for item in items:
         try:
             with Image.open(io.BytesIO(_page_bytes(item))) as src:
                 src.load()
@@ -308,10 +380,11 @@ def build_pdf(images_bytes, out_path: Path, max_width: int = 1600,
 
 
 def build_cbz(images_bytes, out_path: Path, progress_cb=None) -> int:
-    total = max(1, len(list(images_bytes)))
+    items = _as_page_list(images_bytes)
+    total = max(1, len(items))
     count = 0
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as zf:
-        for i, item in enumerate(images_bytes, 1):
+        for i, item in enumerate(items, 1):
             try:
                 img = Image.open(io.BytesIO(_page_bytes(item)))
                 img.load()
@@ -378,24 +451,37 @@ async def build_chapter(source_id: str, chapter: dict, series: dict,
         await asyncio.gather(*(one(i, u) for i, u in enumerate(pages)))
 
     good = [b for b in blobs if b]
+    skipped = len(pages) - len(good)
     if not good:
         shutil.rmtree(page_dir, ignore_errors=True)
-        return {"ok": False, "error": "Pages could not be downloaded."}
+        return {"ok": False, "error": "Pages could not be downloaded.", "skipped": skipped}
+    if skipped / max(1, len(pages)) > _MISSING_PAGE_MAX_RATIO:
+        shutil.rmtree(page_dir, ignore_errors=True)
+        return {"ok": False,
+                "error": f"incomplete chapter: {skipped}/{len(pages)} pages failed to download",
+                "skipped": skipped}
     title = sanitize_filename(f"{series.get('title', 'chapter')} - {chapter.get('title', 'chapter')}")
     fmt = (fmt or "pdf").lower()
     out_path = out_dir / f"{title}.{'cbz' if fmt == 'cbz' else 'pdf'}"
     build_stage = "Building CBZ" if fmt == "cbz" else "Building PDF"
-    _cb(0.0, build_stage)
-    if fmt == "cbz":
-        count = await asyncio.to_thread(
-            build_cbz, good, out_path,
-            progress_cb=lambda p: _cb(p, build_stage))
-    else:
-        count = await asyncio.to_thread(
-            build_pdf, good, out_path,
-            progress_cb=lambda p: _cb(p, build_stage))
-    # the page spool is scratch space — the chapter file is what ships
-    shutil.rmtree(page_dir, ignore_errors=True)
-    if not count or not out_path.exists():
-        return {"ok": False, "error": "Could not build the chapter file."}
-    return {"ok": True, "path": str(out_path), "pages": count, "size": out_path.stat().st_size}
+    try:
+        _cb(0.0, build_stage)
+        if fmt == "cbz":
+            count = await asyncio.to_thread(
+                build_cbz, good, out_path,
+                progress_cb=lambda p: _cb(p, build_stage))
+        else:
+            count = await asyncio.to_thread(
+                build_pdf, good, out_path,
+                progress_cb=lambda p: _cb(p, build_stage))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("chapter build failed")
+        return {"ok": False, "error": f"build failed: {exc}", "skipped": skipped}
+    finally:
+        # the page spool is scratch space — the chapter file is what ships
+        shutil.rmtree(page_dir, ignore_errors=True)
+    err = _validate_chapter_file(out_path, fmt)
+    if err:
+        return {"ok": False, "error": err, "skipped": skipped}
+    return {"ok": True, "path": str(out_path), "pages": count, "skipped": skipped,
+            "size": out_path.stat().st_size}

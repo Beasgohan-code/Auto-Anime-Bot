@@ -104,6 +104,10 @@ KEEP_SOURCE_AFTER_ENCODE = _bool("KEEP_SOURCE_AFTER_ENCODE", False)
 CLEANUP_WAIT_SECS = _int("CLEANUP_WAIT_SECS", 180)
 MIN_FREE_MB = _int("MIN_FREE_MB", 512)
 
+# Manga pipeline
+MANGA_MAX_PAGES = _int("MANGA_MAX_PAGES", 200)
+MANGA_MAX_PAGE_MB = _int("MANGA_MAX_PAGE_MB", 20)
+
 # Upload behaviour
 BUTTON_UPLOAD = _bool("BUTTON_UPLOAD", True)
 AUTO_DELETE_SECS = _int("AUTO_DELETE_SECS", 0)   # delete the PM card after N sec (0 = off)

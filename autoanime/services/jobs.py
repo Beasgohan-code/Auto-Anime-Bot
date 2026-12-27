@@ -1379,7 +1379,8 @@ class JobManager:
                 f"<b>✦ {escape(title)} ✦</b>\n{DIVIDER}\n"
                 f"➥ <b>Chapter</b> : <code>{escape(chapter_title)}</code>\n"
                 f"➥ <b>Format</b>  : <code>{fmt.upper()}</code>\n"
-                f"➥ <b>Pages</b>   : <code>{res.get('pages')}</code>\n"
+                f"➥ <b>Pages</b>   : <code>{res.get('pages')}</code>"
+                + (f" <i>({res.get('skipped')} skipped)</i>" if res.get("skipped") else "") + "\n"
                 f"➥ <b>Size</b>    : <code>{escape(human_size(res.get('size')))}</code>\n"
                 + (f"{DIVIDER}\n<blockquote>“{escape(truncate(synopsis, 360))}”</blockquote>\n" if synopsis else "")
                 + f"<b>✦ {escape(config.BRAND_NAME)} ✦</b>"
@@ -1405,7 +1406,10 @@ class JobManager:
                           ("📚 Source", manga_service.source_name(src_id))],
                 ))
                 await asyncio.sleep(1.2)
-            await upload_task
+            up_res = await upload_task
+            up_msgs = (up_res or {}).get("messages") or []
+            if not up_msgs or int(getattr(up_msgs[-1], "id", 0) or 0) <= 0:
+                raise RuntimeError("chapter upload returned no verifiable message")
 
             await panel.finish(
                 f"<h3>✅ Chapter sent</h3><p><b>{escape(title)}</b> — {escape(chapter_title)}</p>"
