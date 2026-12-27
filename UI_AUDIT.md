@@ -1,0 +1,71 @@
+# UI AUDIT — cards, shared layer, fallback behavior
+
+Verified against the source at HEAD. Improve-only policy: existing visuals
+were kept; nothing was removed.
+
+## Shared component layer
+
+- All cards are built in `autoanime/ui/cards.py` on one shell
+  (`rich_heading` h2 + body + optional `rich_hr`/`rich_footer`), rendered
+  by richgram as native rich messages with the classic-HTML fallback in
+  `send_card`/`edit_card` (rich → classic HTML → never raises).
+- Progress/success/failure/queued/cancelled cards for every job type share
+  `progress_card`, `done_card`, `error_card`, `simple_card`.
+- New shared components (Phase 5): `error_card(title, message, hint)` —
+  consistent ❌ card with a next-step hint; `empty_state_card(title, what,
+  hint)`; `status_line(ok, text)` 🟢/🔴.
+- Inline job cards (failed / cancelled / session warning / uploaded log /
+  chapter sent / tracker announcement) were moved onto the shared builders.
+
+## Registry-truthful claims
+
+- `home_card`: site count (`arena_site_count()`), quality count
+  (`len(QUALITIES)`) and poster-style count (`len(dataset.POSTERS)`) are
+  computed at render time — no hard-coded catalogue numbers anywhere in
+  the card (regression-tested: the literal "146 sites" must not return).
+- Search cards show the actual source/site counts that were searched.
+- `/styles` poster gallery and `/vendors` counts come from the live
+  registries.
+
+## Card inventory (all audited)
+
+| Card | Builder | Notes |
+|---|---|---|
+| Home | `home_card` | registry counts, expandable intro, "What can I do?" details |
+| Help | `help_card` | command table (`HELP_COMMANDS`), /cancel updated |
+| About | `start.about_cmd` | real engine availability |
+| Search results | `search_header` | zero-result empty state with guidance |
+| Episodes / series | `episode_header`, `series_header` | expandable synopsis |
+| Quality picker | `quality_header` | per-profile notes |
+| Favorites | `favorites_card` | empty state + paging |
+| Manga search/chapters | `manga_search_header`, `manga_chapters_header` | source + counts |
+| Poster gallery | `posters.styles_cmd` | poster preview per style |
+| Schedule / tracker | `schedule_card`, `tracker_card` | empty states |
+| Settings | `settings_card` | key-value pairs |
+| Force-sub | `fsub_card`, `fsub_admin_card` | join instructions + admin status |
+| Admin / owner panels | `admin.manage_cmd`, `owner._panel_card` | server-side permission checks |
+| Queue/progress | `progress_card` (+ job id, elapsed/ETA, warnings, ⏹ cancel button) | one model for all job types |
+| Done | `done_card` | per-file rows, failed qualities marked |
+| Failure | `error_card` (job failed) | reason + next-step hint |
+| Cancelled | `simple_card("⏹️ Job cancelled")` | states other jobs were not affected |
+
+## Escaping & robustness
+
+- Untrusted strings (titles, queries, error text, user names) pass through
+  `escape()` before rich markup; covered by tests (`<script>` payloads,
+  user names, error messages).
+- LivePanel (Phase 2): FloodWait wait-and-retry (≤30 s), dead-panel
+  recreation (≤2 recreates), failed-edit content retried on the next
+  update, final transition always force-delivered, cancellation untouched.
+- Premium custom emoji auto-enable at startup with standard-emoji
+  fallback (`emoji_catalogue` + `send._premium`); the catalogue gate test
+  fails the suite if any new glyph is unmapped.
+- Classic-HTML fallback verified by `edit_card` returning False only after
+  both rich and classic attempts fail (tests).
+
+## Known visual debts (accepted, improve-only scope)
+
+- Button labels/panel layouts kept as-is by policy; further redesign is
+  out of scope for this audit round.
+- Failure cards do not yet carry a retry *button* (a new callback route +
+  job re-enqueue flow); retry today = re-search or `/cancel`-then-restart.

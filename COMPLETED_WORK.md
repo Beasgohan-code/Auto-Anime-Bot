@@ -1,0 +1,38 @@
+# COMPLETED WORK — `arena/a1809a0b-auto-anime-bot`
+
+All phases of the engineering audit executed at HEAD. Evidence for every
+claim is in `MASTER_AUDIT.md` (fix details), `COMMAND_AUDIT.md`,
+`PIPELINE_AUDIT.md`, `UI_AUDIT.md`, `SECURITY_AUDIT.md` and
+`TEST_REPORT.md`.
+
+| Phase | Scope | Commit | Tests added | Gates after |
+|---|---|---|---|---|
+| 1 | Job-scoped cancellation, safe cleanup lifecycle, split validation, truthful persistence | `b48499d` | 27 | 231 / clean / 91 / 46 |
+| 2 | Encode output validation, verified uploads, idempotent recovery, robust LivePanel, disk guard | `941e661` | 32 | 265 / clean / 91 / 46 |
+| 3 | Manga builder correctness, output validation, incomplete-chapter guard, page guards | `43734bd` | 17 | 282 / clean / 91 / 46 |
+| 5 | Registry-truthful home card, shared error/empty-state components, zero-result guidance | `6eb7c60` | 10 | 292 / clean / 91 / 46 |
+| 6 | `/cancel` → job manager, ⏹ cancel button on progress cards, full command/callback audit | `2639e73` | 14 | 306 / clean / 91 / 46 |
+| 7 | Full validation + this documentation set | (docs) | — | 306 / clean / 91 / 46 |
+
+Earlier work on this branch (pre-audit): premium-emoji system,
+tg-thinking live search, poster gallery, Manhua-Bot port, stream-CDN
+header probing, owner-DM error reports — commits `ffd565a`…`90592db`
+(see `git log`).
+
+## Explicitly skipped (owner direction)
+
+- **Phase 4** — adult-content removal, SSRF/URL validation, diagnostics
+  auth (audit items A1/A2/A5). The adult registries are retained;
+  `MASTER_AUDIT.md` marks the status ⏸️ and `SECURITY_AUDIT.md` records
+  the two deferred security findings. Reversal requires explicit owner
+  direction.
+
+## Known open items
+
+- A6 (canonical site selection refactor) — still open, Medium.
+- A7 — restart-recovery + multi-worker concurrency test matrix remains
+  the thinnest coverage area (partially closed by Phase 1).
+- Retry *buttons* on failure cards (needs a new callback route) — noted
+  in `UI_AUDIT.md` as accepted debt.
+- Live provider + real Telegram upload verification — impossible in this
+  sandbox; never claimed.
