@@ -128,6 +128,27 @@ def list_manga_sources(include_adult: bool | None = None) -> list[dict]:
 
 
 async def _search_one(source_id: str, query: str) -> list[dict]:
+    """One manga-source search, cached like the anime path: identical
+    repeats are served from the shared short-TTL cache, failures are
+    never cached, and per-source stats feed the owner panel."""
+    from autoanime.services import searchcache
+
+    sc = searchcache
+    pid = f"manga:{source_id}"
+    key = sc.cache_key(pid, query, None)
+    cached = sc.cache_get(key)
+    if cached is not None:
+        sc.note_stats(pid, cache_hit=True)
+        return cached
+    started = sc._now()
+    rows, ok = await _search_one_uncached(source_id, query)
+    if ok:
+        sc.cache_put(key, rows)
+    sc.note_stats(pid, hits=len(rows), ok=ok, ms=sc._now() - started)
+    return rows
+
+
+async def _search_one_uncached(source_id: str, query: str) -> tuple[list[dict], bool]:
     scraper = get_scraper(source_id)
 
     def work():
@@ -137,7 +158,7 @@ async def _search_one(source_id: str, query: str) -> list[dict]:
         found = await asyncio.wait_for(asyncio.to_thread(work), timeout=config.MANGA_SEARCH_TIMEOUT)
     except Exception as exc:  # noqa: BLE001
         log.debug("manga search %s failed: %s", source_id, exc)
-        return []
+        return [], False
     name = source_name(source_id)
     out = []
     for item in found or []:
@@ -155,7 +176,7 @@ async def _search_one(source_id: str, query: str) -> list[dict]:
             "poster": item.get("poster") or item.get("cover") or item.get("image") or "",
             "raw": item,
         })
-    return out
+    return out, True
 
 
 async def search_manga(query: str, sources: list[str] | None = None,

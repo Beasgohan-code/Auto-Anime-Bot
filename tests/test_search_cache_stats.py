@@ -102,7 +102,8 @@ def test_cache_expires_after_ttl(monkeypatch):
     calls = []
     _fake_arena(monkeypatch, calls, ROWS)
     clock = {"t": 1000.0}
-    monkeypatch.setattr(anime_search, "_now", lambda: clock["t"])
+    from autoanime.services import searchcache
+    monkeypatch.setattr(searchcache, "_now", lambda: clock["t"])
     _run(anime_search.search_anime("naruto"))
     clock["t"] += TTL + 1
     _run(anime_search.search_anime("naruto"))
@@ -256,3 +257,61 @@ def test_owner_panel_renders_search_stats_line(monkeypatch):
     _run(owner_handlers._render_anime_sites(None, Cb(), 1))
     assert "searches" in captured.get("stats_line", ""), \
         "the owner sites card must receive the live search-stats line"
+
+
+# ------------------------------------------------------------------ manga parity
+def _fake_manga(monkeypatch, calls, rows, sid="fakesrc"):
+    from autoanime.services import manga as manga_service
+
+    class FakeScraper:
+        async def search(self, q):
+            calls.append((sid, q))
+            if rows is None:
+                raise RuntimeError("boom")
+            return [dict(r) for r in rows]
+
+    monkeypatch.setattr(manga_service, "get_scraper", lambda s: FakeScraper())
+    monkeypatch.setattr(manga_service, "source_name", lambda s: "Fake")
+    monkeypatch.setattr(manga_service, "list_manga_sources",
+                        lambda include_adult=None: [{"id": sid, "name": "Fake", "adult": False}])
+
+
+MANGA_ROWS = [{"title": "Solo Leveling", "url": "https://x/s/1", "poster": ""}]
+
+
+def test_manga_second_identical_search_is_cached(monkeypatch):
+    from autoanime.services import manga as manga_service
+    anime_search._CACHE.clear()
+    calls = []
+    _fake_manga(monkeypatch, calls, MANGA_ROWS)
+    r1 = _run(manga_service.search_manga("solo", sources=["fakesrc"]))
+    r2 = _run(manga_service.search_manga("solo", sources=["fakesrc"]))
+    assert len(calls) == 1, "the second identical manga search must not re-query"
+    assert len(r1) == len(r2) == 1
+
+
+def test_manga_failed_search_is_not_cached(monkeypatch):
+    from autoanime.services import manga as manga_service
+    anime_search._CACHE.clear()
+    calls = []
+    _fake_manga(monkeypatch, calls, None)  # scraper raises
+    assert _run(manga_service.search_manga("solo", sources=["fakesrc"])) == []
+    r2 = _run(manga_service.search_manga("solo", sources=["fakesrc"]))
+    assert len(calls) == 2, "a failed manga search must not be cached"
+    assert r2 == []
+
+
+def test_manga_search_stats_are_tracked(monkeypatch):
+    from autoanime.services import manga as manga_service
+    anime_search._CACHE.clear()
+    anime_search.reset_search_stats()
+    calls = []
+    _fake_manga(monkeypatch, calls, MANGA_ROWS)
+    _run(manga_service.search_manga("solo", sources=["fakesrc"]))
+    _run(manga_service.search_manga("solo", sources=["fakesrc"]))  # cache hit
+    stats = anime_search.search_stats()["manga:fakesrc"]
+    assert stats["searches"] == 1
+    assert stats["cache_hits"] == 1
+    assert stats["last_hits"] == 1
+    anime_search._CACHE.clear()
+    anime_search.reset_search_stats()

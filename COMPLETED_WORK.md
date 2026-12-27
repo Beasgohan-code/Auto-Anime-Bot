@@ -29,10 +29,12 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
 
 ## Search cache + stats phase (source ecosystem)
 
-- Short-TTL search-result cache (per provider + site selection, capped,
-  `ANIME_SEARCH_CACHE_TTL`/`ANIME_SEARCH_CACHE_MAX`, failures/timeouts
-  never cached, rows copied out) + per-provider search stats surfaced on
-  the owner sites card. Tests: `tests/test_search_cache_stats.py` (15).
+- Short-TTL search-result cache shared by BOTH search paths via
+  `autoanime/services/searchcache.py` (per provider + site selection,
+  capped, `ANIME_SEARCH_CACHE_TTL`/`ANIME_SEARCH_CACHE_MAX`,
+  failures/timeouts never cached, rows copied out) + per-provider search
+  stats surfaced on the owner sites card. Tests:
+  `tests/test_search_cache_stats.py` (18; anime + manga parity).
 
 ## Outbound URL / redirect hardening phase (A2)
 

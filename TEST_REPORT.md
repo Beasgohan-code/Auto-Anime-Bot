@@ -9,7 +9,7 @@ possible) and are never claimed.
 
 | Gate | Command | Result |
 |---|---|---|
-| Full suite | `.venv/bin/python -m pytest -q` | **446 passed**, 1 warning, ~63 s |
+| Full suite | `.venv/bin/python -m pytest -q` | **449 passed**, 1 warning, ~62 s |
 | Lint | `.venv/bin/python -m ruff check .` | all checks passed |
 | Selfcheck | `.venv/bin/python scripts/selfcheck.py` | 91/91 passed |
 | Mock E2E | `.venv/bin/python scripts/e2e_test.py` | 46/46 checks, 2 offline skips (live stages SKIP: no egress) |
@@ -45,7 +45,7 @@ possible) and are never claimed.
 (Phase 3) → `292` (Phase 5) → `306` (Phase 6) → `368` (+/cancel DB,
 smoke suite, home-card fix) → `380` (database hardening) → **389**
 (live search board) → `399` (canonical site selection) → `431`
-(outbound URL/redirect hardening) → **446** (search cache + stats) at HEAD.
+(outbound URL/redirect hardening) → `446` (search cache + stats) → **449** (shared cache, manga parity) at HEAD.
 
 ## Honest limitations
 

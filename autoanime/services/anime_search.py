@@ -356,95 +356,19 @@ async def _arena_search(query: str, site_keys: list[str] | None = None) -> list[
 
 
 # ---------------------------------------------------------------------------
-# Search-result cache + per-provider search stats
-#
-# A search fans out to ~130 providers; repeated queries (typo fix, second
-# tap, detail lookups) must not re-hit all of them.  The cache stores the
-# RAW provider rows (before dedup/ranking) keyed per provider + site
-# selection, with a short TTL.  Failures and timeouts are never cached —
-# a provider answering "down" is not the same as "no results".
-_CACHE: "OrderedDict[tuple, tuple[float, list[dict]]]" = OrderedDict()
-_now = time.monotonic
+# Shared search-result cache + per-provider search stats
+# (implementation lives in autoanime/services/searchcache.py and is
+# shared with the manga search; names are re-exported for callers/tests)
+from autoanime.services import searchcache as _searchcache
 
-
-def _cache_key(provider_id: str, query: str,
-               site_keys: list[str] | None) -> tuple:
-    return (provider_id, str(query or "").strip().lower(),
-            tuple(sorted(site_keys)) if site_keys is not None else None)
-
-
-def _cache_get(key: tuple) -> list[dict] | None:
-    ttl = max(0, int(config.ANIME_SEARCH_CACHE_TTL))
-    if ttl <= 0:
-        return None
-    entry = _CACHE.get(key)
-    if entry is None:
-        return None
-    stamp, rows = entry
-    if _now() - stamp > ttl:
-        _CACHE.pop(key, None)
-        return None
-    _CACHE.move_to_end(key)
-    return [dict(r) for r in rows]
-
-
-def _cache_put(key: tuple, rows: list[dict]) -> None:
-    ttl = max(0, int(config.ANIME_SEARCH_CACHE_TTL))
-    if ttl <= 0:
-        return
-    try:
-        cap = max(1, int(config.ANIME_SEARCH_CACHE_MAX))
-    except (TypeError, ValueError):
-        cap = 256
-    _CACHE[key] = (_now(), [dict(r) for r in rows])
-    _CACHE.move_to_end(key)
-    while len(_CACHE) > cap:
-        _CACHE.popitem(last=False)
-
-
-_STATS: dict[str, dict] = {}
-
-
-def _note_stats(provider_id: str, *, cache_hit: bool = False,
-                hits: int = 0, ok: bool = True, ms: float = 0.0) -> None:
-    row = _STATS.setdefault(provider_id, {"searches": 0, "cache_hits": 0,
-                                          "failures": 0, "last_hits": 0,
-                                          "last_ms": 0})
-    if cache_hit:
-        row["cache_hits"] += 1
-        return
-    row["searches"] += 1
-    if not ok:
-        row["failures"] += 1
-    row["last_hits"] = int(hits)
-    row["last_ms"] = int(ms * 1000)
-
-
-def search_stats() -> dict[str, dict]:
-    """Live per-provider search stats (copy): searches, cache_hits,
-    failures, last_hits, last_ms."""
-    return {pid: dict(row) for pid, row in _STATS.items()}
-
-
-def reset_search_stats() -> None:
-    _STATS.clear()
-
-
-def search_stats_line() -> str:
-    """One compact line for the owner panel; empty when nothing ran yet."""
-    totals = {
-        "searches": sum(r["searches"] for r in _STATS.values()),
-        "cache_hits": sum(r["cache_hits"] for r in _STATS.values()),
-        "failures": sum(r["failures"] for r in _STATS.values()),
-    }
-    parts = []
-    if totals["searches"]:
-        parts.append(f"🔎 {totals['searches']} searches")
-    if totals["cache_hits"]:
-        parts.append(f"⚡ {totals['cache_hits']} cached")
-    if totals["failures"]:
-        parts.append(f"⚠️ {totals['failures']} failed")
-    return " · ".join(parts)
+_CACHE = _searchcache._CACHE          # same object — tests may clear it
+_now = _searchcache._now              # tests patch searchcache._now
+_cache_key = _searchcache.cache_key
+_cache_get = _searchcache.cache_get
+_cache_put = _searchcache.cache_put
+search_stats = _searchcache.search_stats
+reset_search_stats = _searchcache.reset_search_stats
+search_stats_line = _searchcache.search_stats_line
 
 
 async def _fetch_provider(provider_id: str, query: str,
@@ -483,16 +407,17 @@ async def _search_one(provider_id: str, query: str,
                       site_keys: list[str] | None = None) -> list[dict]:
     """One provider search: cache-aware wrapper around
     :func:`_fetch_provider`."""
-    key = _cache_key(provider_id, query, site_keys)
-    cached = _cache_get(key)
+    sc = _searchcache
+    key = sc.cache_key(provider_id, query, site_keys)
+    cached = sc.cache_get(key)
     if cached is not None:
-        _note_stats(provider_id, cache_hit=True)
+        sc.note_stats(provider_id, cache_hit=True)
         return cached
-    started = _now()
+    started = sc._now()
     rows, ok = await _fetch_provider(provider_id, query, site_keys)
     if ok:
-        _cache_put(key, rows)
-    _note_stats(provider_id, hits=len(rows), ok=ok, ms=_now() - started)
+        sc.cache_put(key, rows)
+    sc.note_stats(provider_id, hits=len(rows), ok=ok, ms=sc._now() - started)
     return rows
 
 
