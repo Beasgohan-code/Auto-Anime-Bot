@@ -41,6 +41,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   values before any owner error card leaves the process. Tests:
   `tests/test_secret_scrub.py` (7).
 
+## Live-table correction phase (owner feedback)
+
+- Richgram original `<table>` rendering (mono box rejected), instant
+  waiting-state frame, real site labels from `site_key`, adult badge
+  fixed to truly-adult sites only, per-title site-name dedupe. Tests:
+  `tests/test_search_ui_live.py` (23).
+
 ## A5 diagnostics auth phase
 
 - Keepalive `/health` `/ready` `/selftest`: redacted summary for

@@ -66,11 +66,17 @@ async def search_and_show(client, message, query: str) -> None:
     names = {pid: name or pid for pid, name in sources}
     board = LiveBoard(query, total=len(sources))
     adult_keys = anime_search.adult_site_keys()
+    # arena adapters' raw "source" field is content-type junk ("TV") —
+    # the real site label comes from the row's site_key
+    site_labels = anime_search.arena_display_names()
 
     def progress_cb(pid: str, count: int, rows: list | None = None) -> None:
+        arena = pid == anime_search.ARENA_PROVIDER
         board.add([
-            (r.get("title"), r.get("source_name") or names.get(pid, pid),
-             pid == anime_search.ARENA_PROVIDER and r.get("site_key") in adult_keys)
+            (r.get("title"),
+             site_labels.get(r.get("site_key"), r.get("site_key"))
+             if arena else (r.get("source_name") or names.get(pid, pid)),
+             arena and r.get("site_key") in adult_keys)
             for r in rows or []
         ])
         board.provider_done()

@@ -59,7 +59,9 @@ class LiveBoard:
             group = self._groups.get(key)
             if group is None:
                 group = self._groups[key] = {"title": str(title).strip(), "sites": []}
-            group["sites"].append((str(site or "").strip(), bool(adult)))
+            site_name = str(site or "").strip()
+            if site_name and site_name not in [n for n, _a in group["sites"]]:
+                group["sites"].append((site_name, bool(adult)))
 
     def provider_done(self) -> None:
         """One provider answered (result or failure)."""
@@ -116,14 +118,16 @@ def processing_card(label: str, query: str, tick: int = 0,
         + f"<blockquote expandable>“{escape(query)}”</blockquote>"
         + f"<p><i>{phase}</i></p>"
     )
-    if table_rows:
-        from autoanime.ui import tgui
+    if table_rows is not None:
         if answered_line:
             body += f"<p><i>{escape(answered_line)}</i></p>"
-        body += tgui.table(
-            ["#", "Title", "Sites"],
-            [[rank, title, sites] for rank, title, sites in table_rows],
-            align=["c", "l", "l"], max_col=40)
+        if table_rows:
+            body += richgram.rich_table(
+                ["#", "Title", "Sites"],
+                [[escape(str(rank)), escape(str(title)), escape(str(sites))]
+                 for rank, title, sites in table_rows])
+        else:
+            body += "<p><i>Waiting for the first sites to answer…</i></p>"
     elif live_rows:
         shown = live_rows[:8]
         body += richgram.rich_list([

@@ -219,7 +219,7 @@ def test_processing_card_renders_grouped_table():
         table_rows=[(1, "Dragon Ball", "MangaKatana, MangaNow, Comizy +5"),
                     (2, "Dragon Ball Z", "Erofus")],
         answered_line="42 of 99 sites have answered")
-    assert "<pre>" in html, "tables render monospaced (Manhua-Bot tgui style)"
+    assert "<table" in html, "richgram original tables"
     assert "Title" in html and "Sites" in html
     assert "42 of 99 sites have answered" in html
     assert "MangaKatana, MangaNow, Comizy +5" in html
@@ -319,4 +319,70 @@ def test_run_processing_streams_the_grouped_table(monkeypatch):
     streamed = "".join(updates)
     assert "Title A" in streamed and "Site1" in streamed, \
         "the grouped table must reach the panel while the search runs"
-    assert "<pre>" in streamed
+    assert "<table" in streamed
+
+
+# ---------------------------------------------- fixes: rich table, labels, adult keys
+def test_processing_card_uses_richgram_table_not_monospace():
+    from autoanime.ui.thinking import processing_card
+    html = processing_card(
+        "Searching anime", "dragon ball", 3, 14.0,
+        table_rows=[(1, "Dragon Ball", "AnimeHeaven, 9anime +2")],
+        answered_line="42 of 99 sites have answered")
+    assert "<table" in html and "<th>" in html and "<td>" in html
+    assert "<pre>" not in html, "richgram original tables, not a mono box"
+
+
+def test_processing_card_shows_waiting_state_before_first_answer():
+    from autoanime.ui.thinking import processing_card
+    html = processing_card(
+        "Searching anime", "dragon ball", 1, 2.0,
+        table_rows=[], answered_line="0 of 99 sites have answered")
+    assert "0 of 99 sites have answered" in html
+    assert "Waiting" in html, "no dead frame while the fan-out runs"
+
+
+def test_adult_site_keys_returns_only_truly_adult(monkeypatch):
+    from autoanime.services import anime_search as svc
+    import anime_sources.arena_sites as arena_sites
+
+    class Site:
+        def __init__(self, key, adult=False):
+            self.key = key
+            self.adult = adult
+            self.name = key.capitalize()
+
+    sites = {"general1": Site("general1"), "general2": Site("general2"),
+             "xadult1": Site("xadult1", adult=True)}
+    monkeypatch.setattr(arena_sites, "SITES", sites)
+    keys = svc.adult_site_keys()
+    assert keys == {"xadult1"}, \
+        "all_sites(adult=True) INCLUDES adult sites — the helper must filter itself"
+
+
+def test_arena_display_names_map_site_keys_to_labels(monkeypatch):
+    from autoanime.services import anime_search as svc
+    import anime_sources.arena_sites as arena_sites
+
+    class Site:
+        def __init__(self, key, name):
+            self.key = key
+            self.adult = False
+            self.name = name
+
+    monkeypatch.setattr(arena_sites, "SITES",
+                        {"aheaven": Site("aheaven", "AnimeHeaven"),
+                         "tv9": Site("tv9", "9anime")})
+    names = svc.arena_display_names()
+    assert names["aheaven"] == "AnimeHeaven"
+    assert names["tv9"] == "9anime"
+
+
+def test_live_board_dedupes_repeated_site_names():
+    board = _make_board()
+    board.add([("Dragon Ball", "AnimeHeaven", False),
+               ("Dragon Ball", "AnimeHeaven", False),
+               ("Dragon Ball", "9anime", False)])
+    rows = board.table_rows()
+    assert "AnimeHeaven, 9anime" in rows[0][2]
+    assert "AnimeHeaven, AnimeHeaven" not in rows[0][2]

@@ -91,6 +91,16 @@ into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
 
 ## Grouped live results table (thinking card)
 
+Owner corrections applied (round 2): the board renders richgram's
+original `<table>` markup (never a `<pre>` monospace box), frame 1
+already shows the "N of M sites have answered" line with a waiting note
+(no dead frame while the fan-out runs), the Sites column shows the real
+site labels from the row `site_key` (arena adapters' raw `source` field
+is content-type junk like "TV"), the `·18` badge only fires for
+genuinely adult catalogue sites (`adult_site_keys()` filters
+`s.adult` directly — `all_sites(adult=True)` means "include", not
+"only"), and repeated site names within one title are deduped.
+
 The per-source ⏳/✅ board was replaced (owner direction) by a grouped
 `# / Title / Sites` table that assembles as sources answer:
 `LiveBoard` (thinking.py) groups raw rows by normalised title, ranks

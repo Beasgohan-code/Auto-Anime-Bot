@@ -113,12 +113,27 @@ def arena_site_rows(include_adult: bool | None = None) -> list[dict]:
 
 
 def adult_site_keys() -> set[str]:
-    """The adult arena site keys (for 18 badges on live boards)."""
+    """ONLY the adult arena site keys (for 18 badges on live boards).
+
+    NOTE: ``all_sites(adult=True)`` *includes* adult sites among all
+    sites — the flag is an upper bound, not a filter — so this reads the
+    catalogue directly and keeps ``s.adult`` sites only.
+    """
     try:
         from anime_sources import arena_sites
     except Exception:  # noqa: BLE001
         return set()
-    return {s.key for s in arena_sites.all_sites(adult=True)}
+    return {s.key for s in arena_sites.SITES.values() if s.adult}
+
+
+def arena_display_names() -> dict[str, str]:
+    """site_key -> display name for every arena site (labels first)."""
+    try:
+        from anime_sources import arena_sites
+    except Exception:  # noqa: BLE001
+        return {}
+    labels = arena_site_labels()
+    return {s.key: labels.get(s.key, s.name) for s in arena_sites.SITES.values()}
 
 
 def arena_site_labels() -> dict[str, str]:
