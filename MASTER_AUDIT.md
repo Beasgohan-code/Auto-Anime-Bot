@@ -17,7 +17,7 @@ remain skipped.
 | A4 | `_safe_cleanup()` deletes the work dir while futures may still run | **Critical** | ✅ fixed (Phase 1: defer-and-retry lifecycle) |
 | A5 | `/selftest` + detailed `/health` exposed without auth | Medium | ❌ open — deferred with the skipped Phase 4 |
 | A6 | `user_site_keys()` / `effective_site_count()` filter at different stages | Medium | ✅ fixed — canonical `resolve_site_selection()` (commit `feat: canonical site selection`) |
-| A7 | Restart recovery / concurrency / cancellation under-tested | Medium | ✅ partially closed (Phase 1 tests); persistence-recovery tests still to come |
+| A7 | Restart recovery / concurrency / cancellation under-tested | Medium | ✅ closed — recovery/concurrency suite over the real DB + manager (`test_recovery_suite.py`, 7) |
 | B1 | Canonical anime identity + duplicate matching | improvement | kept: `normalize_id` + ranking (documented) |
 | B2 | Source-specific timeout policies | improvement | kept: per-call timeouts + `ANIME_SEARCH_DEADLINE` (documented) |
 | B3 | Provider reliability scores | improvement | kept: arena health tracking (good/shaky/down) |
@@ -262,12 +262,16 @@ race; aria2c/ytdlp subprocess engines run their own stacks. Details in
 `/selftest`, `/health`, `/ready` remain unauthenticated; the owner has not
 re-activated this item.
 
-## A7 — Recovery regressions
+## A7 — Recovery regressions (closed)
 
-Phase 1 added cancellation/recovery-adjacent tests (multi-job cancel
-scoping, queued-cancel skip, cancel-all, cleanup deferral). Still to come
-with Phase 2: restart-recovery regression suite over the persistent queue
-and worker-concurrency tests with a failing job.
+`tests/test_recovery_suite.py` drives the real `JobManager` against a
+real `Database` file: queued/running/cancelled restart semantics, unreadable
+payloads dropped, full payload-field preservation, failing jobs never
+blocking or corrupting concurrent ones, the worker loop surviving a
+failure, and failed jobs never re-queued after restart. The suite exposed
+and fixed a real gap: `recover()` now atomically claims each row
+(queued → running via `claim_queued_job`) and skips rows already held by
+the current process, so repeated recovery can no longer duplicate jobs.
 
 ---
 

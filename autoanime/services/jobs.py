@@ -325,6 +325,10 @@ class JobManager:
         if cancelled_rows:
             log.info("restart recovery: dropped %d cancelled job row(s)",
                      len(cancelled_rows))
+        # rows already handed to THIS process (double recovery must not
+        # duplicate jobs into the in-memory queue)
+        present = {job.id for job in list(self.queue._queue) if isinstance(job, Job)}
+        present |= set(self.active)
         recovered = 0
         for row in rows:
             try:
@@ -332,6 +336,14 @@ class JobManager:
             except Exception as exc:  # noqa: BLE001
                 log.warning("dropping unreadable job %s: %s", row.get("id"), exc)
                 await self._drop_persisted_row(row.get("id", ""))
+                continue
+            row_id = str(row.get("id") or "")
+            if row_id in present:
+                continue
+            # atomic claim (queued -> running): a second manager — or a
+            # second recovery pass — can never take the same row
+            claimed = await db_module.db.claim_queued_job(row_id)
+            if claimed is None:
                 continue
             job = Job(
                 kind=data.get("kind", "episode"),
@@ -350,7 +362,7 @@ class JobManager:
                 audio=data.get("audio", "Japanese"),
                 announce=bool(data.get("announce", True)),
                 extra=dict(data.get("extra") or {}),
-                id=str(row.get("id") or secrets.token_hex(4)),
+                id=row_id or secrets.token_hex(4),
                 encode=data.get("encode"),
             )
             job.extra["recovered"] = True

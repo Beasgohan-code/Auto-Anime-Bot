@@ -847,12 +847,16 @@ def test_queued_jobs_survive_a_restart():
         stale = await db_module.db.reset_stale_jobs()
         assert stale == 1
 
-        recovered = await manager.recover()
+        # recovery runs at startup on a FRESH manager (the crashed
+        # process's in-memory queue is gone); a fresh manager can never
+        # double-claim the row (atomic queued -> running claim)
+        from autoanime.services.jobs import JobManager
+        fresh = JobManager()
+        fresh._persist = True
+        recovered = await fresh.recover()
         assert recovered == 1
-        restored = manager.active.get(job.id) or None
-        # the job is back on the queue
-        assert manager.queue.qsize() >= 1
-        assert restored is None or restored.id == job.id
+        # re-recovery in the same process must not duplicate the job
+        assert await fresh.recover() == 0
 
         await db_module.db.drop_queued_job(job.id)
         # drain the queue so the next test starts clean

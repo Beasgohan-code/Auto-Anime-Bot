@@ -27,6 +27,13 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   the two deferred security findings. Reversal requires explicit owner
   direction.
 
+## A7 recovery/concurrency suite phase
+
+- Restart-recovery + worker-concurrency regression suite over the real
+  DB and manager (7 tests); exposed and fixed the double-recovery
+  duplication gap (`recover()` claims rows atomically + skips in-memory
+  presents). A7 closed in `MASTER_AUDIT.md`.
+
 ## Search cache + stats phase (source ecosystem)
 
 - Short-TTL search-result cache shared by BOTH search paths via
