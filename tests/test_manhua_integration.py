@@ -548,6 +548,113 @@ def test_client_patch_covers_the_channel_upload_methods():
         assert name in PATCHED, name
 
 
+# ---------------------------------------------------------------------------
+# button icons: one emoji per button, not two
+# ---------------------------------------------------------------------------
+def test_button_icon_replaces_the_leading_emoji():
+    from autoanime.ui.keys import btn
+
+    emoji_service.set_mapping({"🔍": "111"})
+    button = btn("🔍 Search Anime", "hint:anime", raw=True)
+    assert getattr(button, "icon_custom_emoji_id", None) == "111"
+    # the icon replaces the emoji — the label must not repeat it
+    assert button.text == "Search Anime"
+    emoji_service.set_mapping({})
+
+
+def test_button_keeps_its_label_when_the_emoji_is_not_leading():
+    from autoanime.ui.keys import btn
+
+    emoji_service.set_mapping({"🔍": "111"})
+    button = btn("Search 🔍 Anime", "hint:anime", raw=True)
+    assert getattr(button, "icon_custom_emoji_id", None) is None
+    assert button.text == "Search 🔍 Anime"
+    emoji_service.set_mapping({})
+
+
+def test_button_that_is_only_an_emoji_keeps_its_label():
+    from autoanime.ui.keys import btn
+
+    emoji_service.set_mapping({"🏠": "111"})
+    button = btn("🏠", "home", raw=True)
+    assert getattr(button, "icon_custom_emoji_id", None) is None
+    assert button.text == "🏠"  # an empty label is invalid — keep the emoji
+    emoji_service.set_mapping({})
+
+
+def test_home_buttons_never_show_two_emojis():
+    """Regression: every home button had an icon *and* the emoji in its label."""
+    from autoanime.services.emoji import iter_clusters
+    from autoanime.ui.cards import home_buttons
+
+    emoji_service.set_mapping(emoji_service.catalogue_mapping())
+    markup = home_buttons()
+    for r in markup.inline_keyboard:
+        for b in r:
+            if getattr(b, "icon_custom_emoji_id", None):
+                leading = next((c for s, _e, c in iter_clusters(b.text) if s == 0), None)
+                assert leading is None, (b.text, b.icon_custom_emoji_id)
+            assert b.text.strip(), "button labels must not be empty"
+    emoji_service.set_mapping({})
+
+
+def test_plain_markup_strips_button_icons():
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    from autoanime.ui.send import _plain_markup
+
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("Search", callback_data="s",
+                              icon_custom_emoji_id="111", style=1)],
+        [InlineKeyboardButton("Channel", url="https://t.me/x")],
+    ])
+    plain = _plain_markup(markup)
+    rows = plain.inline_keyboard
+    assert getattr(rows[0][0], "icon_custom_emoji_id", None) is None
+    assert rows[0][0].text == "Search"
+    assert rows[0][0].callback_data == "s"
+    assert getattr(rows[0][0], "style", None) == 1
+    assert rows[1][0].url == "https://t.me/x"
+    # a markup without icons is passed through unchanged
+    clean = InlineKeyboardMarkup([[InlineKeyboardButton("A", callback_data="a")]])
+    assert _plain_markup(clean) is clean
+    assert _plain_markup(None) is None
+
+
+def test_send_card_retry_strips_icons_from_the_markup(monkeypatch):
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    from autoanime.ui import send as send_module
+
+    emoji_service.set_mapping({"🔥": "111"})
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("Search", callback_data="s", icon_custom_emoji_id="111")],
+    ])
+    attempts: list[tuple[str, object]] = []
+
+    async def fake_rich_send(client, chat_id, html, reply_markup=None, **kw):
+        attempts.append((html, reply_markup))
+        if "<tg-emoji" in html or any(
+                getattr(b, "icon_custom_emoji_id", None)
+                for r in getattr(reply_markup, "inline_keyboard", []) for b in r):
+            raise RuntimeError("PREMIUM_ACCOUNT_REQUIRED")
+        return "sent"
+
+    monkeypatch.setattr(send_module, "rich_send", fake_rich_send)
+
+    async def run():
+        return await send_module.send_card(object(), 42, "🔥 hi", markup)
+
+    asyncio.run(run())
+    assert len(attempts) == 2
+    # the retry has neither the wrapper nor the button icon
+    assert "<tg-emoji" not in attempts[1][0] and "🔥" in attempts[1][0]
+    retry_buttons = [b for r in attempts[1][1].inline_keyboard for b in r]
+    assert all(getattr(b, "icon_custom_emoji_id", None) is None for b in retry_buttons)
+    assert retry_buttons[0].text == "Search" and retry_buttons[0].callback_data == "s"
+    emoji_service.set_mapping({})
+
+
 def test_client_patch_installs_exactly_once(monkeypatch):
     from wzgram import Client
     from autoanime.ui import patch as emoji_patch

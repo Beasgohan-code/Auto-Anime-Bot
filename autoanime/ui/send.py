@@ -46,6 +46,45 @@ def _classic(html: str) -> str:
         return html
 
 
+_BUTTON_ATTRS = ("text", "callback_data", "url", "copy_text", "style", "web_app",
+                 "login_url", "switch_inline_query", "switch_inline_query_current_chat")
+
+
+def _iconless_button(button):
+    """A copy of ``button`` without ``icon_custom_emoji_id``."""
+    from wzgram.types import InlineKeyboardButton
+
+    kw = {}
+    for attr in _BUTTON_ATTRS:
+        value = getattr(button, attr, None)
+        if value is not None and value is not False:
+            kw[attr] = value
+    return InlineKeyboardButton(**kw)
+
+
+def _plain_markup(markup):
+    """Strip button icons from a markup for a classic (non-premium) retry.
+
+    A bot without Telegram Premium cannot send custom-emoji button icons —
+    Telegram rejects the whole message, not just the icon.  The retry
+    therefore rebuilds the keyboard without them.
+    """
+    if markup is None:
+        return None
+    rows = getattr(markup, "inline_keyboard", None)
+    if not rows:
+        return markup
+    if not any(getattr(b, "icon_custom_emoji_id", None) for r in rows for b in r):
+        return markup
+    try:
+        from wzgram.types import InlineKeyboardMarkup
+        return InlineKeyboardMarkup(
+            [[_iconless_button(b) for b in r] for r in rows])
+    except Exception as exc:  # noqa: BLE001
+        log.debug("icon strip failed: %s", exc)
+        return markup
+
+
 async def send_card(client, chat_id: int, html: str, reply_markup=None,
                     *, reply_to: int | None = None):
     """Send a rich (or classic HTML fallback) message. Never raises."""
@@ -63,7 +102,7 @@ async def send_card(client, chat_id: int, html: str, reply_markup=None,
         try:
             return await rich_send(
                 client, chat_id, _classic(html),
-                reply_markup=reply_markup,
+                reply_markup=_plain_markup(reply_markup),
                 reply_to_message_id=reply_to,
             )
         except Exception as exc2:  # noqa: BLE001
@@ -84,7 +123,8 @@ async def edit_card(client, chat_id: int, message_id: int, html: str, reply_mark
         log.debug("edit_card failed: %s", exc)
         try:
             await rich_edit(client, chat_id=chat_id, message_id=message_id,
-                            html_text=_classic(html), reply_markup=reply_markup)
+                            html_text=_classic(html),
+                            reply_markup=_plain_markup(reply_markup))
         except Exception as exc2:  # noqa: BLE001
             log.debug("edit_card fallback failed: %s", exc2)
 

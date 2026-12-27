@@ -639,6 +639,13 @@ edit methods, so channel uploads, poster sends and document captions go
 through the same mapping (`Message.reply` and `Message.edit_text` route
 through the client too).
 
+Buttons use the emoji **once**: a label starting with a mapped glyph gets
+that glyph as its button icon (`icon_custom_emoji_id`) and the glyph is
+removed from the label text — the icon replaces it, so a button never shows
+the emoji twice. When the bot may not use custom emoji (no owner Premium),
+the retry strips the wrappers *and* the button icons, so the card is still
+delivered with plain labels instead of failing.
+
 ### 👑 Owner panel
 
 `/Owner` is restricted to `OWNER_ID` (admins do not get in). It shows the

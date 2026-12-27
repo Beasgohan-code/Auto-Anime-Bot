@@ -114,6 +114,7 @@ async def start_cmd(client, message) -> None:
             await send_card(client, message.chat.id,
                             cards.simple_card("📥 File link" if ok else "⚠️ File link", msg),
                             reply_to=message.id)
+            return
     user = message.from_user
     stats = await _home_stats()
     html = cards.home_card(config.BOT_NAME, user.first_name or "friend", stats)

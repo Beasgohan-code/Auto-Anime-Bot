@@ -336,6 +336,31 @@ def strip(text: str) -> str:
     )
 
 
+def button_icon_and_label(text: str) -> tuple[str, str | None]:
+    """``(label, icon_id)`` for a button whose *leading* emoji has a mapping.
+
+    Telegram renders a button icon next to the label, so the emoji must be
+    removed from the label text — otherwise the button shows the emoji
+    twice (icon + glyph).  When the first emoji is not at the start of the
+    label, or stripping it would leave an empty label, the label is kept
+    and no icon is attached.
+    """
+    if not text:
+        return text, None
+    body = str(text)
+    clusters = list(iter_clusters(body))
+    if not clusters or clusters[0][0] != 0:
+        return body, None
+    _start, end, cluster = clusters[0]
+    emoji_id = _lookup(cluster)
+    if not emoji_id:
+        return body, None
+    remainder = body[end:].lstrip()
+    if not remainder:
+        return body, None  # the label *is* the emoji — keep it, skip the icon
+    return remainder, emoji_id
+
+
 def button_icon(text: str) -> str | None:
     """The custom emoji id to use as a button icon for a label.
 
@@ -473,8 +498,8 @@ def summary() -> str:
 
 
 __all__ = [
-    "EMOJI_TAG", "apply", "button_icon", "catalogue_mapping", "current_map",
-    "emoji_id_for", "iter_clusters", "load_from_db", "merge_mapping",
-    "normalise", "refresh", "remove_emoji", "seed_catalogue", "set_emoji",
-    "set_mapping", "strip", "summary",
+    "EMOJI_TAG", "apply", "button_icon", "button_icon_and_label",
+    "catalogue_mapping", "current_map", "emoji_id_for", "iter_clusters",
+    "load_from_db", "merge_mapping", "normalise", "refresh", "remove_emoji",
+    "seed_catalogue", "set_emoji", "set_mapping", "strip", "summary",
 ]
