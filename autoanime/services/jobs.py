@@ -1046,9 +1046,13 @@ class JobManager:
         )
 
     def _upload_engine_html(self, job: Job, encoded: list[dict],
-                            current_key: str, up_state: dict,
-                            up_done: dict, tick: int) -> str:
-        """Engine card for the upload phase: Uploaded/Up/waiting rows."""
+                            up_states: dict, up_done: dict, tick: int) -> str:
+        """Engine card for the upload phase: Uploaded/Up/waiting rows.
+
+        ``up_states`` holds every good quality still to upload
+        (``{"percent": float, "started": bool}``); ``up_done`` maps
+        completed profile keys to their stored sizes.
+        """
         good = [e for e in encoded if e.get("ok")]
         rows = []
         for e in encoded:
@@ -1059,20 +1063,24 @@ class JobManager:
             elif prof.key in up_done:
                 rows.append({"stage": "done", "label": prof.label,
                              "size": up_done[prof.key]})
-            elif prof.key == current_key:
-                pct = float(up_state.get("percent") or 0.0)
+            elif prof.key in up_states:
+                st = up_states[prof.key]
+                pct = float(st.get("percent") or 0.0)
                 size = int(e.get("size") or 0)
-                rows.append({"stage": "Up", "label": prof.label, "percent": pct,
-                             "speed": "—",
-                             "bytes_done": int(size * pct / 100.0),
-                             "bytes_total": size})
+                if st.get("started"):
+                    rows.append({"stage": "Up", "label": prof.label, "percent": pct,
+                                 "bytes_done": int(size * pct / 100.0),
+                                 "bytes_total": size})
+                else:
+                    rows.append({"stage": "wait", "label": prof.label})
             else:
                 rows.append({"stage": "wait", "label": prof.label})
-        overall = 0.0
-        if good:
-            current_pct = float(up_state.get("percent") or 0.0) \
-                if current_key and any(e["profile"].key == current_key for e in good) else 0.0
-            overall = (len(up_done) + current_pct / 100.0) / len(good) * 100.0
+        partial = sum(float(up_states[k].get("percent") or 0.0)
+                      for k in up_states if up_states[k].get("started")
+                      and k not in up_done) / 100.0
+        overall = ((len(up_done) + partial) / len(good) * 100.0) if good else 0.0
+        up_active = sum(1 for k, st in up_states.items()
+                        if st.get("started") and k not in up_done)
         t0 = (job.extra or {}).get("_t0")
         elapsed = max(0.0, time.monotonic() - t0) if isinstance(t0, (int, float)) else 0.0
         system = None
@@ -1085,7 +1093,7 @@ class JobManager:
             title=job.title, task_id=str(job.id), elapsed=elapsed,
             done=len(up_done), total=len(good) or 1,
             overall=max(0.0, min(100.0, overall)),
-            rows=rows, enc_active=0, up_active=1 if current_key else 0,
+            rows=rows, enc_active=0, up_active=up_active,
             system=system, tick=tick, done_word="Uploaded",
         )
 
@@ -1179,6 +1187,151 @@ class JobManager:
                     f"{prof.label}: encode failed — {str(err)[:60]}")
         return encoded
 
+    async def _upload_qualities(self, job: Job, ep_key: str, encoded: list[dict],
+                                thumb: str | None, store_chat: int,
+                                use_session: bool, panel: LivePanel,
+                                file_rows: list) -> tuple[list, int, dict]:
+        """Upload every good quality, up to UPLOAD_CONCURRENCY at once.
+
+        Durable intent rows are written BEFORE any upload starts; the
+        session→bot fallback is per file; failures stay isolated per
+        quality (warnings + failed rows).  Returns
+        ``(available_indices, uploaded_count, up_done)`` — ``file_rows``
+        is filled in profile order for the done card.
+        """
+        good = [e for e in encoded if e.get("ok")]
+        loop = asyncio.get_running_loop()
+        concurrency = max(1, int(getattr(config, "UPLOAD_CONCURRENCY", 2) or 1))
+        sem = asyncio.Semaphore(concurrency)
+        up_states: dict[str, dict] = {}
+        up_done: dict[str, int] = {}
+        available_indices: list[int] = []
+        uploaded_count = 0
+        tick = {"n": 0}
+
+        # ---- durable prep (sequential, BEFORE any upload) ------------------
+        for e in encoded:
+            prof = e["profile"]
+            if not e.get("ok"):
+                file_rows.append({"label": prof.label, "ok": False,
+                                  "error": e.get("error", "failed")})
+                continue
+            q_idx = quality_index(prof.key)
+            if job.extra.get("recovered"):
+                prior = None
+                try:
+                    prior = await db_module.db.get_file(ep_key, str(q_idx))
+                except Exception:  # noqa: BLE001
+                    prior = None
+                if prior and int(prior.get("message_id") or 0) > 0:
+                    available_indices.append(q_idx)
+                    file_rows.append({"label": prof.label, "key": prof.key, "ok": True,
+                                      "size": int(prior.get("size") or 0),
+                                      "via": "recovered — already stored"})
+                    up_done[prof.key] = int(prior.get("size") or 0)
+                    uploaded_count += 1
+                    continue
+            try:
+                await db_module.db.save_file(ep_key, str(q_idx), store_chat, 0, None,
+                                             e.get("size") or 0)
+            except Exception:  # noqa: BLE001
+                pass
+            up_states[prof.key] = {"percent": 0.0, "started": False}
+
+        async def upload_one(e):
+            prof = e["profile"]
+            st = up_states[prof.key]
+
+            def up_cb(pct, _k=prof.key):
+                cur = up_states.get(_k)
+                if cur is not None:
+                    cur["percent"] = pct
+
+            caption_short = (
+                f"<b>{escape(job.title)}</b> — S{escape(job.season)} E{escape(job.episode)} "
+                f"[{escape(prof.label)}]"
+            )
+            via = "user-session" if use_session else "bot"
+            async with sem:
+                st["started"] = True
+                try:
+                    if use_session:
+                        msg = await user_session.upload_as_user(
+                            store_chat, e["path"], caption_short, thumb=thumb)
+                    else:
+                        res = await upload_media(
+                            self.client, store_chat, e["path"], caption_short,
+                            thumbnail=thumb, progress_cb=up_cb,
+                            disable_notification=(store_chat != job.chat_id),
+                        )
+                        msg = res["messages"][-1]
+                except Exception as exc:  # noqa: BLE001
+                    if use_session:
+                        log.warning("user-session upload failed for %s, falling back to bot: %s",
+                                    prof.key, exc)
+                        try:
+                            res = await upload_media(
+                                self.client, store_chat, e["path"], caption_short,
+                                thumbnail=thumb,
+                                disable_notification=(store_chat != job.chat_id),
+                            )
+                            msg = res["messages"][-1]
+                            via = "session→bot"
+                            log.info("upload for %s succeeded via bot fallback", prof.key)
+                        except Exception as exc2:  # noqa: BLE001
+                            log.warning("upload failed for %s: %s", prof.key, exc2)
+                            (job.extra.setdefault("warnings", [])).append(
+                                f"{prof.label}: upload failed — {str(exc2)[:60]}")
+                            return ("failed", {"label": prof.label, "ok": False,
+                                               "error": str(exc2)[:80],
+                                               "via": "session→bot"})
+                    else:
+                        log.warning("upload failed for %s: %s", prof.key, exc)
+                        (job.extra.setdefault("warnings", [])).append(
+                            f"{prof.label}: upload failed — {str(exc)[:60]}")
+                        return ("failed", {"label": prof.label, "ok": False,
+                                           "error": str(exc)[:80], "via": via})
+            row = await self._register_upload(job, ep_key, prof, e, msg, via, store_chat)
+            if not row.get("ok"):
+                return ("failed", row)
+            up_done[prof.key] = int(e.get("size") or 0)
+            return ("ok", row, quality_index(prof.key))
+
+        tasks = {e["profile"].key: asyncio.create_task(upload_one(e))
+                 for e in encoded
+                 if e.get("ok") and e["profile"].key in up_states}
+        outcomes: dict[str, object] = {}
+        try:
+            while any(not t.done() for t in tasks.values()):
+                tick["n"] += 1
+                await panel.update(self._upload_engine_html(
+                    job, encoded, up_states, up_done, tick["n"]), force=True)
+                await asyncio.sleep(1.5)
+            values = await asyncio.gather(*tasks.values(), return_exceptions=True)
+            outcomes = dict(zip(tasks.keys(), values))
+        finally:
+            for t in tasks.values():
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
+
+        for e in encoded:
+            prof = e["profile"]
+            out = outcomes.get(prof.key)
+            if out is None:
+                continue
+            if isinstance(out, Exception):
+                file_rows.append({"label": prof.label, "ok": False,
+                                  "error": str(out)[:80]})
+                continue
+            if out[0] == "ok":
+                file_rows.append(out[1])
+                uploaded_count += 1
+                available_indices.append(out[2])
+            else:
+                file_rows.append(out[1])
+        return available_indices, uploaded_count, up_done
+
     async def _encode_and_publish(self, job: Job, source_file: str, workdir: Path,
                                   panel: LivePanel) -> None:
         client = self.client
@@ -1231,105 +1384,9 @@ class JobManager:
         else:
             store_chat = config.BACKUP_CHANNEL or config.MAIN_CHANNEL or job.chat_id
         ep_key = make_ep_key(job.title, job.season, job.episode)
-        file_rows, available_indices = [], []
-        uploaded_count = 0
-        up_state = {"percent": 0.0}
-        up_done: dict[str, int] = {}
-        up_tick = {"n": 0}
-        for e in encoded:
-            prof = e["profile"]
-            if not e.get("ok"):
-                file_rows.append({"label": prof.label, "ok": False, "error": e.get("error", "failed")})
-                continue
-            q_idx = quality_index(prof.key)
-            if job.extra.get("recovered"):
-                # crash-safe re-run: skip qualities that already landed intact
-                prior = None
-                try:
-                    prior = await db_module.db.get_file(ep_key, str(q_idx))
-                except Exception:  # noqa: BLE001
-                    prior = None
-                if prior and int(prior.get("message_id") or 0) > 0:
-                    available_indices.append(q_idx)
-                    file_rows.append({"label": prof.label, "key": prof.key, "ok": True,
-                                      "size": int(prior.get("size") or 0),
-                                      "via": "recovered — already stored"})
-                    uploaded_count += 1
-                    continue
-            # durable intent row: a crash mid-upload leaves a message_id=0
-            # marker so the next recovery attempt knows to re-upload
-            try:
-                await db_module.db.save_file(ep_key, str(q_idx), store_chat, 0, None,
-                                             e.get("size") or 0)
-            except Exception:  # noqa: BLE001
-                pass
-            up_state["percent"] = 0.0
-            caption_short = (
-                f"<b>{escape(job.title)}</b> — S{escape(job.season)} E{escape(job.episode)} "
-                f"[{escape(prof.label)}]"
-            )
-
-            def up_cb(pct, _s=up_state):
-                _s["percent"] = pct
-
-            async def _session_upload(_path=e["path"], _cap=caption_short):
-                return await user_session.upload_as_user(store_chat, _path, _cap, thumb=thumb)
-
-            via = "user-session" if use_session else "bot"
-            if use_session:
-                upload_coro = _session_upload()
-            else:
-                upload_coro = upload_media(
-                    client, store_chat, e["path"], caption_short,
-                    thumbnail=thumb, progress_cb=up_cb,
-                    disable_notification=(store_chat != job.chat_id),
-                )
-            task = asyncio.create_task(upload_coro)
-            while not task.done():
-                up_tick["n"] += 1
-                await panel.update(self._upload_engine_html(
-                    job, encoded, prof.key, up_state, up_done, up_tick["n"]),
-                    force=True)
-                await asyncio.sleep(1.5)
-            try:
-                if use_session:
-                    msg = await task
-                else:
-                    msg = (await task)["messages"][-1]
-            except Exception as exc:  # noqa: BLE001
-                if use_session:
-                    log.warning("user-session upload failed for %s, falling back to bot: %s", prof.key, exc)
-                    try:
-                        res = await upload_media(
-                            client, store_chat, e["path"], caption_short,
-                            thumbnail=thumb, disable_notification=(store_chat != job.chat_id),
-                        )
-                        msg = res["messages"][-1]
-                        use_session = False
-                        via = "session→bot"
-                        log.info("upload for %s succeeded via bot fallback", prof.key)
-                    except Exception as exc2:  # noqa: BLE001
-                        log.warning("upload failed for %s: %s", prof.key, exc2)
-                        file_rows.append({"label": prof.label, "ok": False,
-                                          "error": str(exc2)[:80], "via": "session→bot"})
-                        (job.extra.setdefault("warnings", [])).append(
-                            f"{prof.label}: upload failed — {str(exc2)[:60]}")
-                        continue
-                else:
-                    log.warning("upload failed for %s: %s", prof.key, exc)
-                    file_rows.append({"label": prof.label, "ok": False,
-                                      "error": str(exc)[:80], "via": via})
-                    (job.extra.setdefault("warnings", [])).append(
-                        f"{prof.label}: upload failed — {str(exc)[:60]}")
-                    continue
-            row = await self._register_upload(job, ep_key, prof, e, msg, via, store_chat)
-            if not row.get("ok"):
-                file_rows.append(row)
-                continue
-            up_done[prof.key] = int(e.get("size") or 0)
-            uploaded_count += 1
-            available_indices.append(quality_index(prof.key))
-            file_rows.append(row)
+        file_rows: list[dict] = []
+        available_indices, uploaded_count, _up_done = await self._upload_qualities(
+            job, ep_key, encoded, thumb, store_chat, use_session, panel, file_rows)
 
         # ---- 3b. original (OG_UPLOAD, AutoAnimeBot) ----------------------------
         extra_buttons: list[tuple[str, str]] = []

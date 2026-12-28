@@ -8,8 +8,16 @@ parallel; failures stay isolated per quality.
 """
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
+
+
+class Msg:
+    def __init__(self, mid, fid="F"):
+        self.id = mid
+        self.video = type("V", (), {"file_id": fid})()
+        self.chat = type("C", (), {"id": 5})()
 
 from autoanime.ui import cards
 from autoanime.utils import formatting
@@ -219,7 +227,158 @@ def test_encode_failure_isolated_under_parallelism(tmp_path, fake_encoder, monke
 
 
 # ------------------------------------------------------------------ upload phase
-def test_upload_engine_html_shows_uploaded_and_up_rows():
+def test_upload_engine_html_zero_good_files_is_safe():
+    from autoanime.services import jobs as jobs_mod
+    mgr = jobs_mod.JobManager()
+    job = jobs_mod.Job(kind="episode", user_id=1, chat_id=1, title="T", id="u2")
+    html = mgr._upload_engine_html(job, [], {}, {}, 0)
+    assert "LIVE ENCODE ENGINE" in html
+
+
+# ------------------------------------------------------------------ parallel uploads
+class PathedProfile(FakeProfile):
+    pass
+
+
+def _mgr_for_uploads(monkeypatch):
+    from autoanime.services import jobs as jobs_mod
+    return jobs_mod
+
+
+def _setup_upload_fakes(monkeypatch, spans, events, *, session=False,
+                        fail_paths=(), session_fail_paths=()):
+    from autoanime.services import jobs as jobs_mod
+    import autoanime.db as db_mod
+    from autoanime.services import user_session as us_mod
+
+    class DB:
+        def __getattr__(self, name):
+            async def noop(*a, **kw):
+                return None
+            return noop
+
+    async def fake_save(ep_key, q_idx, chat, mid, fid, size):
+        events.append(("intent", str(q_idx)))
+
+    monkeypatch.setattr(db_mod, "db", DB())
+    monkeypatch.setattr(db_mod.db, "save_file", fake_save)
+    monkeypatch.setattr(jobs_mod.config, "MAX_UPLOAD_MB", 20000)
+
+    mids = {"480p": 101, "720p": 102, "1080p": 103}
+
+    async def fake_upload_media(client, chat_id, path, caption="", **kw):
+        key = Path(path).stem.removeprefix("up_")
+        events.append(("upload-start", key))
+        if path in fail_paths:
+            raise RuntimeError("upload exploded")
+        spans.setdefault(key, [time.monotonic(), None])
+        await asyncio.sleep(0.15)
+        spans[key][1] = time.monotonic()
+        return {"messages": [Msg(mids[key], f"FID-{key}")]}
+
+    monkeypatch.setattr(jobs_mod, "upload_media", fake_upload_media)
+
+    async def fake_configured():
+        return session
+
+    async def fake_session_upload(chat, path, caption, thumb=None):
+        key = Path(path).stem.removeprefix("up_")
+        if path in session_fail_paths:
+            raise RuntimeError("session dead")
+        events.append(("upload-start", f"session:{key}"))
+        await asyncio.sleep(0.15)
+        return Msg(mids[key], f"FID-{key}")
+
+    monkeypatch.setattr(us_mod, "configured", fake_configured)
+    monkeypatch.setattr(us_mod, "upload_as_user", fake_session_upload)
+    return mids
+
+
+def _upload_scenario(monkeypatch, tmp_path, encoded, panel, use_session=False):
+    from autoanime.services import jobs as jobs_mod
+    mgr = jobs_mod.JobManager()
+    mgr.attach(object())
+    job = jobs_mod.Job(kind="episode", user_id=1, chat_id=1, title="T", id="pu1")
+    registered = []
+
+    async def fake_register(job_, ep_key, prof, e, msg, via, store_chat):
+        registered.append((prof.key, via, msg.id))
+        return {"label": prof.label, "key": prof.key, "ok": True,
+                "size": e.get("size") or 0}
+
+    monkeypatch.setattr(mgr, "_register_upload", fake_register)
+    file_rows = []
+    available, count, up_done = _run(mgr._upload_qualities(
+        job, "ep1", encoded, None, 55, use_session, panel, file_rows))
+    return mgr, job, registered, file_rows, available, count, up_done
+
+
+def test_parallel_uploads_overlap_register_in_order(tmp_path, monkeypatch):
+    from autoanime.services import jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod.config, "UPLOAD_CONCURRENCY", 3)
+    spans, events = {}, []
+    _setup_upload_fakes(monkeypatch, spans, events)
+    profiles = [FakeProfile("480p", "480p"), FakeProfile("720p", "720p"),
+                FakeProfile("1080p", "1080p")]
+    encoded = [{"profile": p, "ok": True, "size": 1000 + i,
+                "path": f"/tmp/up_{p.key}.mkv"} for i, p in enumerate(profiles)]
+    panel = FakePanel()
+    (mgr, job, registered, file_rows, available, count, up_done) = \
+        _upload_scenario(monkeypatch, tmp_path, encoded, panel)
+    assert count == 3
+    from autoanime.services.encoder import quality_index
+    assert sorted(available) == sorted(quality_index(p.key) for p in profiles)
+    assert [r[0] for r in registered] == ["480p", "720p", "1080p"], \
+        "results assemble in profile order despite parallel uploads"
+    assert up_done == {"480p": 1000, "720p": 1001, "1080p": 1002}
+    starts = sorted(v[0] for v in spans.values())
+    ends = sorted(v[1] for v in spans.values())
+    assert starts[2] < ends[0], "3 uploads must overlap (concurrency 3)"
+    # every durable intent row was written BEFORE its upload started
+    from autoanime.services.encoder import quality_index
+    for key in ("480p", "720p", "1080p"):
+        assert events.index(("intent", str(quality_index(key)))) \
+            < events.index(("upload-start", key))
+    assert panel.updates and "LIVE ENCODE ENGINE" in panel.updates[-1]
+
+
+def test_upload_failure_isolated_in_parallel(tmp_path, monkeypatch):
+    from autoanime.services import jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod.config, "UPLOAD_CONCURRENCY", 2)
+    spans, events = {}, []
+    _setup_upload_fakes(monkeypatch, spans, events,
+                        fail_paths=("/tmp/up_480p.mkv",))
+    profiles = [FakeProfile("480p", "480p"), FakeProfile("720p", "720p")]
+    encoded = [{"profile": p, "ok": True, "size": 1000 + i,
+                "path": f"/tmp/up_{p.key}.mkv"} for i, p in enumerate(profiles)]
+    (mgr, job, registered, file_rows, available, count, up_done) = \
+        _upload_scenario(monkeypatch, tmp_path, encoded, FakePanel())
+    assert count == 1
+    assert registered[0][0] == "720p"
+    failed = [r for r in file_rows if not r.get("ok")]
+    assert failed and "upload exploded" in failed[0]["error"]
+    assert up_done == {"720p": 1001}
+    assert any("480p" in w for w in (job.extra.get("warnings") or []))
+
+
+def test_session_fallback_is_per_file(tmp_path, monkeypatch):
+    from autoanime.services import jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod.config, "UPLOAD_CONCURRENCY", 2)
+    spans, events = {}, []
+    _setup_upload_fakes(monkeypatch, spans, events, session=True,
+                        session_fail_paths=("/tmp/up_480p.mkv",))
+    profiles = [FakeProfile("480p", "480p"), FakeProfile("720p", "720p")]
+    encoded = [{"profile": p, "ok": True, "size": 1000 + i,
+                "path": f"/tmp/up_{p.key}.mkv"} for i, p in enumerate(profiles)]
+    (mgr, job, registered, file_rows, available, count, up_done) = \
+        _upload_scenario(monkeypatch, tmp_path, encoded, FakePanel(), use_session=True)
+    assert count == 2, "the session failure must not stop either file"
+    by_key = {r[0]: r[1] for r in registered}
+    assert by_key["480p"] == "session→bot", "failed session falls back to bot"
+    assert by_key["720p"] == "user-session", "the healthy file stays on session"
+
+
+def test_upload_engine_html_tracks_parallel_states():
     from autoanime.services import jobs as jobs_mod
 
     class P:
@@ -227,21 +386,35 @@ def test_upload_engine_html_shows_uploaded_and_up_rows():
             self.key, self.label, self.ext = key, label, "mkv"
 
     mgr = jobs_mod.JobManager()
-    job = jobs_mod.Job(kind="episode", user_id=1, chat_id=1, title="T", id="u1")
+    job = jobs_mod.Job(kind="episode", user_id=1, chat_id=1, title="T", id="u3")
     job.extra["_t0"] = time.monotonic() - 202.0
     encoded = [{"profile": P("480p", "480p"), "ok": True, "size": int(895.87 * 1024 * 1024)},
-               {"profile": P("720p", "720p"), "ok": True, "size": int(214 * 1024 * 1024)}]
-    html = mgr._upload_engine_html(job, encoded, "720p",
-                                   {"percent": 35.0}, {"480p": int(895.87 * 1024 * 1024)}, 3)
-    assert "Uploaded" in html and "895.87 MB" in html
-    assert "720ᴘ" in html and "35%" in html
-    assert "Done <b>1/2</b>" in html and "1×Up" in html
-    assert "3m 22s" in html
+               {"profile": P("720p", "720p"), "ok": True, "size": int(214 * 1024 * 1024)},
+               {"profile": P("1080p", "1080p"), "ok": True, "size": int(700 * 1024 * 1024)},
+               {"profile": P("2160p", "2160p"), "ok": True, "size": int(1800 * 1024 * 1024)}]
+    up_states = {"480p": {"percent": 80.0, "started": True},
+                 "720p": {"percent": 10.0, "started": True},
+                 "1080p": {"percent": 0.0, "started": False},
+                 "2160p": {"percent": 0.0, "started": False}}
+    html = mgr._upload_engine_html(job, encoded, up_states,
+                                   {"2160p": int(1800 * 1024 * 1024)}, 3)
+    assert "Uploaded" in html and "1.76 GB" in html
+    assert "80%" in html and "10%" in html
+    assert "2×Up" in html and "Done <b>1/4</b>" in html
+    # the not-yet-started one is a waiting row, not an active one
+    assert html.count("◌") == 1
 
 
-def test_upload_engine_html_zero_good_files_is_safe():
+def test_upload_engine_html_all_waiting():
     from autoanime.services import jobs as jobs_mod
+
+    class P:
+        def __init__(self, key, label):
+            self.key, self.label, self.ext = key, label, "mkv"
+
     mgr = jobs_mod.JobManager()
-    job = jobs_mod.Job(kind="episode", user_id=1, chat_id=1, title="T", id="u2")
-    html = mgr._upload_engine_html(job, [], None, {"percent": 0}, {}, 0)
-    assert "LIVE ENCODE ENGINE" in html
+    job = jobs_mod.Job(kind="episode", user_id=1, chat_id=1, title="T", id="u4")
+    encoded = [{"profile": P("480p", "480p"), "ok": True, "size": 500}]
+    html = mgr._upload_engine_html(job, encoded,
+                                   {"480p": {"percent": 0.0, "started": False}}, {}, 0)
+    assert "0×Up" in html and html.count("◌") == 1

@@ -132,3 +132,8 @@ isolation and profile-order results preserved; uploads render in the
 same engine card (Uploaded/Up/waiting rows) while keeping the durable
 intent → verified-upload sequence unchanged. New glyphs
 (█▒░▸◈◐◌●○✕ + braille spinner frames) added to the emoji EXCLUDED set.
+Uploads now ALSO run up to `UPLOAD_CONCURRENCY` (default 2) in parallel
+(`⚡N×Up` is real): durable intent rows are still written before any
+upload starts, the session→bot fallback is per file, failures stay
+isolated, results assemble in profile order, and the OG-upload feature
+plus the every-upload-failed guard are preserved.

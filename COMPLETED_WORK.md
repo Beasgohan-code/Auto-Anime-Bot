@@ -41,6 +41,14 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   values before any owner error card leaves the process. Tests:
   `tests/test_secret_scrub.py` (7).
 
+## Parallel-uploads phase
+
+- `_upload_qualities()`: quality files upload up to `UPLOAD_CONCURRENCY`
+  (default 2) in parallel behind the engine card (per-file Up rows,
+  real N×Up), durable intent rows first, per-file session→bot fallback,
+  failure isolation, profile-order assembly; OG-upload + empty guard
+  preserved. Tests: `tests/test_encode_engine.py` (15).
+
 ## Encode-engine phase (owner-specified UI)
 
 - LIVE ENCODE ENGINE card (per-quality rows: speed from real output-file

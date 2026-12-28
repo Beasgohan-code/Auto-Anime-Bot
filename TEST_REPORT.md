@@ -9,7 +9,7 @@ possible) and are never claimed.
 
 | Gate | Command | Result |
 |---|---|---|
-| Full suite | `.venv/bin/python -m pytest -q` | **505 passed**, 1 warning, ~77 s |
+| Full suite | `.venv/bin/python -m pytest -q` | **509 passed**, 1 warning, ~78 s |
 | Lint | `.venv/bin/python -m ruff check .` | all checks passed |
 | Selfcheck | `.venv/bin/python scripts/selfcheck.py` | 91/91 passed |
 | Mock E2E | `.venv/bin/python scripts/e2e_test.py` | 46/46 checks, 2 offline skips (live stages SKIP: no egress) |
@@ -49,7 +49,8 @@ smoke suite, home-card fix) → `380` (database hardening) → **389**
 recover() claim hardening) → `465` (grouped live results table,
 Manhua-Bot tgui renderer ported) → `474` (A5 diagnostics auth) → `481` (secret scrubbing in error reports) → `489` (per-user
 search rate limiting) → `494` (live-table corrections) →
-**505** (LIVE ENCODE ENGINE panel, parallel encodes) at HEAD.
+`505` (LIVE ENCODE ENGINE panel, parallel encodes) → **509**
+(parallel uploads, per-file session fallback) at HEAD.
 
 ## Honest limitations
 
