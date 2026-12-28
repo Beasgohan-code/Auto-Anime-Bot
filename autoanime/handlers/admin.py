@@ -174,9 +174,11 @@ async def cb_admin(client, cb, action: str, key: str = "") -> None:
         await answer_cb(cb)
         return
     if action == "stats":
+        from autoanime.services import keepalive
         await answer_cb(cb)
         await edit_card(client, cb.message.chat.id, cb.message.id,
-                        cards.stats_card(await _stats_rows()),
+                        cards.stats_card(await _stats_rows(),
+                                         system=keepalive._runtime_resources()),
                         kb([btn("⚙️ Manage", "adm:open", style=PRIMARY, raw=True),
                             btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True),
                             btn("🏠 Home", "home", style=DANGER)]))
@@ -367,7 +369,9 @@ async def stats_cmd(client, message) -> None:
     if not await _require_admin(client, message):
         return
     rows = await _stats_rows()
-    await send_card(client, message.chat.id, cards.stats_card(rows),
+    from autoanime.services import keepalive
+    await send_card(client, message.chat.id,
+                    cards.stats_card(rows, system=keepalive._runtime_resources()),
                     kb([btn("⚙️ Manage", "adm:open", style=PRIMARY, raw=True),
                         btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True),
                         btn("🏠 Home", "home", style=DANGER)]),

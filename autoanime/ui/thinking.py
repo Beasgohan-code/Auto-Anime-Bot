@@ -92,6 +92,9 @@ class LiveBoard:
             rows.append((rank, title, shown))
         return rows
 
+    def answered_count(self) -> int:
+        return self._answered
+
     def answered_line(self) -> str:
         if self.total:
             return f"{self._answered} of {self.total} sites have answered"

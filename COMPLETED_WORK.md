@@ -41,6 +41,12 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   values before any owner error card leaves the process. Tests:
   `tests/test_secret_scrub.py` (7).
 
+## UX polish round
+
+- Honest no-results distinction (slow sources vs bad query), medal
+  top-3 as richgram table, shared system strip on /stats. Tests:
+  `tests/test_ux_polish.py` (10).
+
 ## Manhua-Bot search-status phase (owner direction)
 
 - `run_search` + `search_frame`: all search flows (anime/manhua/tube)

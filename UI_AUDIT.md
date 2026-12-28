@@ -89,6 +89,18 @@ into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
 - Failure cards do not yet carry a retry *button* (a new callback route +
   job re-enqueue flow); retry today = re-search or `/cancel`-then-restart.
 
+## UX polish round
+
+- Honest no-results cards: `no_results_card(query, answered, total)` —
+  when fewer than 60% of sources answered, the card says so ("many were
+  slow or unreachable — try again") instead of blaming the query;
+  anime + manhua flows use it (they know the live board).
+- Result-card medals render as a richgram table (🥇🥈🥉 / Title / Source)
+  matching the live-board look.
+- `system_strip()` extracted and shared; `/stats` (command + admin
+  button) now shows the live ◈ SYSTEM CPU/RAM strip via
+  `keepalive._runtime_resources()`.
+
 ## Manhua-Bot-style search status (no processing card)
 
 Owner direction: search must look like Manhua-Bot — no ⚙ Processing

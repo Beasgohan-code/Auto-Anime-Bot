@@ -90,10 +90,8 @@ async def search_and_show(client, message, query: str) -> None:
         live_rows_fn=live_rows)
     if not results:
         await panel.finish(
-            cards.simple_card(
-                "❌ No results",
-                f"Nothing found for <b>{escape(query)}</b>.<br/>Try a shorter name or another spelling.",
-            ),
+            cards.no_results_card(query, answered=board.answered_count(),
+                                  total=board.total),
             kb([btn("🏠 Home", "home", style=PRIMARY)]),
         )
         return

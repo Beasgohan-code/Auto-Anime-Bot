@@ -13,7 +13,8 @@ from richgram import (
 )
 
 from config import BOT_NAME, VERSION, MAIN_CHANNEL_URL, SUPPORT_URL, QUALITIES
-from autoanime.utils.formatting import escape, progress_bar, truncate, human_size
+from autoanime.utils.formatting import (engine_bar, escape, progress_bar, truncate,
+                                        human_size)
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT, LINK
 from autoanime.ui.templates import DIVIDER, SMALL_DIVIDER
 
@@ -107,6 +108,36 @@ def help_buttons():
 
 
 # ------------------------------------------------------------------ searching
+def no_results_card(query: str, answered: int = 0, total: int = 0) -> str:
+    """Honest no-results card: when many sources never answered the
+    failure is the network's, not the query's — say so."""
+    advice = "Try a shorter name, another spelling, or the original Japanese title."
+    if total and answered < total * 0.6:
+        advice = (f"Only {answered} of {total} sources answered — many were slow "
+                  f"or unreachable. Try again in a moment.")
+    return simple_card(
+        "❌ No results",
+        f"Nothing found for <b>{escape(query)}</b>.<br/>{advice}",
+    )
+
+
+def system_strip(system: dict | None) -> str:
+    """The ◈ SYSTEM CPU/RAM strip (shared by the encode engine and /stats)."""
+    if not system or system.get("cpu_percent") is None or system.get("mem_percent") is None:
+        return "<p>◈ SYSTEM n/a</p>"
+    cpu = system.get("cpu_percent")
+    mem = system.get("mem_percent")
+    level = ("🔥 PEAK ●●●" if cpu >= 85 else "●●○" if cpu >= 50 else "●○○")
+    mem_note = ""
+    if system.get("mem_total_gb"):
+        mem_note = f" ({system.get('mem_used_gb')}/{system['mem_total_gb']} GB)"
+    return (
+        f"<p>◈ SYSTEM {level}</p>"
+        f"<p>CPU [{engine_bar(cpu, 8)}] {float(cpu):.1f}%</p>"
+        f"<p>RAM [{engine_bar(mem, 8)}] {float(mem):.1f}%{escape(mem_note)}</p>"
+    )
+
+
 def search_header(query: str, count: int, providers: int, sites: int | None = None,
                   top: list[dict] | None = None) -> str:
     rows = [
@@ -118,12 +149,11 @@ def search_header(query: str, count: int, providers: int, sites: int | None = No
     top_block = ""
     if top:
         medals = ("🥇", "🥈", "🥉")
-        top_block = rich_list([
-            f"{medals[i]} <b>{escape(str(r.get('title', '?'))[:48])}</b>"
-            + (f" <i>· {escape(str(r.get('type') or r.get('provider') or ''))}</i>"
-               if (r.get("type") or r.get("provider")) else "")
-            for i, r in enumerate(top[:3])
-        ])
+        top_block = rich_table(
+            ["", "Title", "Source"],
+            [[medals[i], f"<b>{escape(str(r.get('title', '?'))[:48])}</b>",
+              escape(str(r.get("type") or r.get("provider") or "")) or "—"]
+             for i, r in enumerate(top[:3])])
     if count <= 0:
         body = (
             f"<p>No matches for <b>“{escape(query)}”</b> across {providers} source(s).</p>"
@@ -227,24 +257,7 @@ def encode_engine_card(*, title: str, task_id: str, elapsed: float,
                                f"{engine_bar(pct, 10)} {pct:.0f}%", detail))
         else:  # waiting
             table_rows.append((f"◌ <b>{escape(label)}</b>", "waiting", "—"))
-    sys_html = "<p><i>SYSTEM n/a (no resource data)</i></p>"
-    if system:
-        cpu = system.get("cpu_percent")
-        mem_pct = system.get("mem_percent")
-        if cpu is None or mem_pct is None:
-            sys_html = "<p><i>SYSTEM n/a</i></p>"
-        else:
-            level = ("🔥 PEAK ●●●" if cpu >= 85 else
-                     "●●○" if cpu >= 50 else "●○○")
-            mem_note = ""
-            if system.get("mem_total_gb"):
-                mem_note = (f" ({system.get('mem_used_gb')}/{system['mem_total_gb']} GB)")
-            sys_html = (
-                f"{DIVIDER}"
-                f"<p>◈ SYSTEM {level}</p>"
-                f"<p>CPU [{engine_bar(cpu, 8)}] {float(cpu):.1f}%</p>"
-                f"<p>RAM [{engine_bar(mem_pct, 8)}] {float(mem_pct):.1f}%{escape(mem_note)}</p>"
-            )
+    sys_html = system_strip(system)
     body = (
         head
         + rich_table(["Quality", "Progress", "Detail"], table_rows)
@@ -382,8 +395,11 @@ def settings_card(title: str, pairs: list[tuple[str, str]], note: str | None = N
     return _shell(title, body)
 
 
-def stats_card(pairs: list[tuple[str, str]]) -> str:
-    return _shell("📊 Stats", rich_kv_table(pairs))
+def stats_card(pairs: list[tuple[str, str]], system: dict | None = None) -> str:
+    body = rich_kv_table(pairs)
+    if system:
+        body += DIVIDER + system_strip(system)
+    return _shell("📊 Stats", body)
 
 
 def schedule_card(day_label: str, items: list[tuple[str, str, str]]) -> str:
