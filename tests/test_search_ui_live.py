@@ -386,3 +386,77 @@ def test_live_board_dedupes_repeated_site_names():
     rows = board.table_rows()
     assert "AnimeHeaven, 9anime" in rows[0][2]
     assert "AnimeHeaven, AnimeHeaven" not in rows[0][2]
+
+
+# ---------------------------------------------- Manhua-Bot style: no processing chrome
+def test_search_frame_is_manhua_bot_minimal():
+    from autoanime.ui.thinking import search_frame
+
+    html = search_frame("dragon ball", 3, 14.0,
+                        table_rows=[(1, "Dragon Ball", "AnimeHeaven, 9anime")],
+                        answered_line="42 of 99 sites have answered")
+    assert "⋯" in html and "Searching ALL sources for" in html
+    assert "<blockquote" in html and "dragon ball" in html
+    assert "42 of 99 sites have answered" in html
+    assert "<table" in html
+    for chrome in ("⚙ Processing", "tg-thinking", "Live — this card updates itself"):
+        assert chrome not in html, f"no processing-card chrome: {chrome}"
+
+
+def test_search_frame_waiting_state():
+    from autoanime.ui.thinking import search_frame
+
+    html = search_frame("q", 1, 2.0, table_rows=[],
+                        answered_line="0 of 99 sites have answered")
+    assert "0 of 99 sites have answered" in html and "Waiting" in html
+    assert "⚙" not in html
+
+
+def test_run_search_streams_manhua_bot_frames(monkeypatch):
+    from autoanime.ui import thinking as th
+
+    updates = []
+
+    class FakePanel:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def start(self, *a, **kw):
+            return None
+
+        async def update(self, html, **kw):
+            updates.append(html)
+
+        async def finish(self, html=None, **kw):
+            updates.append(html or "")
+
+    monkeypatch.setattr(th, "LivePanel", FakePanel)
+    board = _make_board(query="q", total=2)
+    board.add([("Title A", "Site1", False)])
+
+    async def slow_search():
+        await asyncio.sleep(0.12)
+        return ["r1"]
+
+    async def scenario():
+        return await th.run_search(None, 1, "q", slow_search(),
+                                   min_interval=0.05,
+                                   live_rows_fn=lambda: board)
+
+    panel, res = _run(scenario())
+    assert res == ["r1"]
+    streamed = "".join(updates)
+    assert "Searching ALL sources for" in streamed
+    assert "Title A" in streamed, "the live table streams in the manhua-bot frame"
+    assert "⚙ Processing" not in streamed and "tg-thinking" not in streamed
+
+
+def test_search_handlers_use_run_search(monkeypatch):
+    """anime, manga and tube search flows must use the manhua-bot-style
+    run_search (no processing card)."""
+    import inspect
+    from autoanime.handlers import anime, manga, tube
+    for mod in (anime, manga, tube):
+        src = inspect.getsource(mod)
+        assert "run_search(" in src, f"{mod.__name__} still uses the processing card"
+        assert "run_thinking(" not in src, f"{mod.__name__} must not keep run_thinking"

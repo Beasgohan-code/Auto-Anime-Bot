@@ -41,6 +41,14 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   values before any owner error card leaves the process. Tests:
   `tests/test_secret_scrub.py` (7).
 
+## Manhua-Bot search-status phase (owner direction)
+
+- `run_search` + `search_frame`: all search flows (anime/manhua/tube)
+  now edit a plain "⋯ Searching ALL sources for: …" blockquote that
+  fills in with the answered-line + live grouped table — no processing
+  card chrome. `run_processing` retained for non-search uses via the
+  shared `_run_live` loop. Tests: `tests/test_search_ui_live.py` (27).
+
 ## Parallel-uploads phase
 
 - `_upload_qualities()`: quality files upload up to `UPLOAD_CONCURRENCY`

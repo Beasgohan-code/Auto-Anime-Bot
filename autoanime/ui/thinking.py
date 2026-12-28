@@ -146,20 +146,56 @@ def thinking_card(label: str, query: str, tick: int = 0,
     return processing_card(label, query, tick, elapsed)
 
 
-async def run_processing(client, chat_id: int, label: str, query: str,
-                         coro, min_interval: float = 1.6,
-                         live_rows_fn=None):
-    """Run ``coro`` behind the official thinking card.
+def search_frame(query: str, tick: int = 0, elapsed: float | None = None,
+                 table_rows: list[tuple[int, str, str]] | None = None,
+                 answered_line: str | None = None,
+                 live_rows: list[tuple[str, str, str]] | None = None) -> str:
+    """One frame of the Manhua-Bot-style search status: a plain
+    ``⋯ Searching ALL sources for: …`` edit that fills in with the live
+    results table — no processing-card chrome (no heading, no spinner
+    phases, no thinking tag, no footer)."""
+    body = f'<blockquote expandable>⋯ Searching ALL sources for: <b>{escape(str(query))}</b>…</blockquote>'
+    if answered_line:
+        body += f"<p><i>{escape(answered_line)}</i></p>"
+    if table_rows:
+        from autoanime.ui import tgui
+        body += richgram.rich_table(
+            ["#", "Title", "Sites"],
+            [[escape(str(rank)), escape(str(title)), escape(str(sites))]
+             for rank, title, sites in table_rows])
+    elif table_rows is not None and not table_rows:
+        body += "<p><i>Waiting for the first sites to answer…</i></p>"
+    elif live_rows:
+        shown = live_rows[:8]
+        body += richgram.rich_list([
+            f"{icon} <b>{escape(name)}</b>" + (f" — {escape(note)}" if note else "")
+            for icon, name, note in shown
+        ])
+        if len(live_rows) > 8:
+            body += f"<p>… +{len(live_rows) - 8} more sources</p>"
+    return body
 
-    Returns ``(panel, result)`` — the caller finishes the panel with the
-    results card.  If the coroutine raises, an error card replaces the
-    frame, the failure is reported to the owner and the exception
-    propagates (the command router logs it).
-    """
+
+async def run_search(client, chat_id: int, query: str, coro,
+                     min_interval: float = 1.6, live_rows_fn=None):
+    """Run a search behind the Manhua-Bot-style status frame (no
+    processing card).  Returns ``(panel, result)`` like
+    :func:`run_processing`."""
+    def frame(query_str, tick, elapsed, table_rows=None, answered_line=None,
+              live_rows=None):
+        return search_frame(query, tick, elapsed, table_rows=table_rows,
+                            answered_line=answered_line, live_rows=live_rows)
+    return await _run_live(client, chat_id, f"Search crashed: {query}", coro,
+                           frame, min_interval=min_interval,
+                           live_rows_fn=live_rows_fn)
+
+
+async def _run_live(client, chat_id: int, error_title: str, coro, frame_fn,
+                    min_interval: float = 1.6, live_rows_fn=None):
+    """Shared streaming loop: render ``frame_fn`` while ``coro`` runs."""
     from autoanime.services.errorlog import report_error
 
-    panel = LivePanel(client, chat_id, processing_card(label, query, 0),
-                      min_interval=min_interval)
+    panel = LivePanel(client, chat_id, frame_fn("", 0, None), min_interval=min_interval)
     await panel.start()
     task = asyncio.ensure_future(coro)
     started = time.monotonic()
@@ -184,17 +220,36 @@ async def run_processing(client, chat_id: int, label: str, query: str,
                 else:
                     rows = list(data or [])
             await panel.update(
-                processing_card(label, query, tick, time.monotonic() - started,
-                                live_rows=rows, table_rows=table,
-                                answered_line=answered),
+                frame_fn("", tick, time.monotonic() - started,
+                         table_rows=table, answered_line=answered,
+                         live_rows=rows),
                 force=True)
         return panel, await task
     except Exception as exc:  # noqa: BLE001
         from autoanime.ui import cards
         await panel.finish(cards.simple_card(
             "❌ Failed", escape(str(exc)[:200])))
-        await report_error(f"{label} crashed", exc, chat_id=chat_id)
+        await report_error(error_title, exc, chat_id=chat_id)
         raise
+
+
+async def run_processing(client, chat_id: int, label: str, query: str,
+                         coro, min_interval: float = 1.6,
+                         live_rows_fn=None):
+    """Run ``coro`` behind the official thinking card.
+
+    Returns ``(panel, result)`` — the caller finishes the panel with the
+    results card.  If the coroutine raises, an error card replaces the
+    frame, the failure is reported to the owner and the exception
+    propagates (the command router logs it).
+    """
+    def frame(_q, tick, elapsed, table_rows=None, answered_line=None, live_rows=None):
+        return processing_card(label, query, tick, elapsed,
+                               live_rows=live_rows, table_rows=table_rows,
+                               answered_line=answered_line)
+    return await _run_live(client, chat_id, f"{label} crashed", coro,
+                           frame, min_interval=min_interval,
+                           live_rows_fn=live_rows_fn)
 
 
 #: legacy name kept so existing call sites keep working

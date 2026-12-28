@@ -16,7 +16,7 @@ from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
-from autoanime.ui.thinking import run_thinking, LiveBoard
+from autoanime.ui.thinking import run_search, LiveBoard
 from autoanime.ui.templates import DIVIDER, pager_rows
 from autoanime.utils.formatting import escape, truncate
 from autoanime.utils.ranges import parse_range
@@ -101,8 +101,8 @@ async def search_and_show(client, message, query: str) -> None:
         ])
         board.provider_done()
 
-    panel, results = await run_thinking(
-        client, chat_id, "Searching manhua", query,
+    panel, results = await run_search(
+        client, chat_id, query,
         manga_service.search_manga(query, progress_cb=progress_cb),
         live_rows_fn=lambda: board)
     if not results:

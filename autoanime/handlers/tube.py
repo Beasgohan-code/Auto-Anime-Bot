@@ -19,7 +19,7 @@ from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
-from autoanime.ui.thinking import run_thinking
+from autoanime.ui.thinking import run_search
 from autoanime.ui.templates import tube_quality_buttons, tube_result_buttons
 from autoanime.utils.formatting import escape
 
@@ -52,8 +52,8 @@ async def search_and_show(client, message, query: str) -> None:
     if query.lower().startswith(("http://", "https://")):
         await _open_url(client, chat_id, message.id, query, reply_to=message.id)
         return
-    panel, results = await run_thinking(
-        client, chat_id, "Searching tube sites", query,
+    panel, results = await run_search(
+        client, chat_id, query,
         asyncio.to_thread(tube_service.search_tube, query))
     if not results:
         await panel.finish(

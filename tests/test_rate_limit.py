@@ -102,15 +102,15 @@ def test_search_handlers_check_the_limiter(monkeypatch):
         async def finish(self, *a, **kw):
             return None
 
-    async def fake_run_thinking(client, chat_id, label, query, coro, **kw):
-        fanouts["anime" if "anime" in label.lower() else "manga"] += 1
+    async def fake_run_search(client, chat_id, query, coro, **kw):
+        fanouts["anime"] += 1
         return FakePanel(), await coro
 
-    monkeypatch.setattr(anime_handlers, "run_thinking", fake_run_thinking)
+    monkeypatch.setattr(anime_handlers, "run_search", fake_run_search)
     def boom(*a, **kw):
         raise AssertionError("manga must not fan out when over limit")
 
-    monkeypatch.setattr(manga_handlers, "run_thinking", boom)
+    monkeypatch.setattr(manga_handlers, "run_search", boom)
 
     class Msg:
         id = 1

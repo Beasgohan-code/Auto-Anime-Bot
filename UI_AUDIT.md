@@ -89,6 +89,17 @@ into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
 - Failure cards do not yet carry a retry *button* (a new callback route +
   job re-enqueue flow); retry today = re-search or `/cancel`-then-restart.
 
+## Manhua-Bot-style search status (no processing card)
+
+Owner direction: search must look like Manhua-Bot — no ⚙ Processing
+chrome. All three search flows (anime, manhua, tube) now stream
+`search_frame` via `run_search`: a plain
+`⋯ Searching ALL sources for: <query>…` blockquote that fills in with
+the "N of M sites answered" line and the live grouped table, then is
+replaced by the results card. No heading, no spinner phases, no
+tg-thinking tag, no footer. `run_processing` (thinking card) remains
+for non-search uses; both share the `_run_live` streaming loop.
+
 ## Grouped live results table (thinking card)
 
 Owner corrections applied (round 2): the board renders richgram's
