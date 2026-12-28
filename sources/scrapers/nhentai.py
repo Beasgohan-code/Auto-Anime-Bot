@@ -1,4 +1,4 @@
-# Manhua-Bot - nhentai (adult) scraper
+# Upstream reference - nhentai (adult) scraper
 
 from sources.base.scraper import Scraper
 from loguru import logger

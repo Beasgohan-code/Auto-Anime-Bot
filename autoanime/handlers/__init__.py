@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 
-from autoanime.handlers import admin, anime, callbacks, channels, manga, ongoing, posters, start, tube
+from autoanime.handlers import admin, anime, callbacks, channels, manga, ongoing, owner, posters, start, tube, video
 from autoanime.handlers.state import PENDING
+from autoanime.ui.cards import error_card
+from autoanime.utils.formatting import escape
+from autoanime.ui.send import send_card
 
 log = logging.getLogger("autoanime.handlers")
 
@@ -19,6 +22,7 @@ def _command_map():
         "anime": anime.anime_cmd,
         "manga": manga.manga_cmd,
         "tube": tube.tube_cmd,
+        "video": video.video_cmd,
         "search": manga.search_cmd,
         "dl": manga.dl_cmd,
         "sources": manga.sources_cmd,
@@ -47,6 +51,11 @@ def _command_map():
         "restart": admin.restart_cmd,
         "cancel": admin.cancel_cmd,
         "engines": admin.engines_cmd,
+        # owner-only panel + encoding policy (premium emoji auto-enables)
+        "owner": owner.owner_cmd,
+        "panel": owner.owner_cmd,
+        "encmode": owner.encmode_cmd,
+        "vendors": owner.vendors_cmd,
         # pass 4: channels, favorites, force-sub, poster channels
         "setmap": channels.setmap_cmd,
         "maplist": channels.maplist_cmd,
@@ -77,6 +86,22 @@ async def _command_dispatcher(client, message) -> None:
         await fn(client, message)
     except Exception as exc:  # noqa: BLE001
         log.exception("command failed: %s", exc)
+        # the user must NEVER be left with silence: reply first, then report
+        try:
+            await send_card(client, message.chat.id, error_card(
+                "Command failed",
+                f"Something went wrong while running /{escape(cmd)}. Please try again.",
+                hint="If it keeps failing, the owner has been notified."))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from autoanime.services.errorlog import report_error
+            await report_error("Command failed", exc,
+                               context={"Command": first,
+                                        "User": message.from_user.id},
+                               chat_id=message.chat.id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _text_router(client, message) -> None:
@@ -116,6 +141,21 @@ async def _text_router(client, message) -> None:
         return await anime.search_and_show(client, message, text)
     except Exception as exc:  # noqa: BLE001
         log.exception("text handler failed: %s", exc)
+        try:
+            await send_card(client, message.chat.id, error_card(
+                "Search failed",
+                "Something went wrong while handling your message. Please try again.",
+                hint="If it keeps failing, the owner has been notified."))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from autoanime.services.errorlog import report_error
+            await report_error("Search failed", exc,
+                               context={"Query": text[:80],
+                                        "User": message.from_user.id},
+                               chat_id=message.chat.id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def register(app) -> None:

@@ -1,4 +1,4 @@
-# Manhua-Bot auto site wrapper
+# Upstream-reference auto site wrapper
 from sources.scrapers._madara import MadaraBase
 
 class FirstKissWebs(MadaraBase):

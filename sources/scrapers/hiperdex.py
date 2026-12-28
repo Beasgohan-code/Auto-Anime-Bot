@@ -1,4 +1,4 @@
-# Manhua-Bot - HiperDexWebs (adult/manhwa)
+# Upstream reference - HiperDexWebs (adult/manhwa)
 from sources.scrapers._madara import MadaraBase
 
 class HiperDexWebs(MadaraBase):

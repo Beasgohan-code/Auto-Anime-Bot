@@ -19,30 +19,63 @@ import shutil
 _ACTIVE_PROCS: set = set()
 
 
-def register_process(proc) -> None:
+_ACTIVE_PROCS: set = set()          # untagged/legacy processes
+_JOB_PROCS: dict[str, set] = {}     # job_id -> encode processes owned by that job
+
+
+def _kill_proc(proc) -> None:
     try:
-        _ACTIVE_PROCS.add(proc)
+        proc.terminate()
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def register_process(proc, job_id: str | None = None) -> None:
+    """Track an encode subprocess so it can be cancelled by job."""
+    try:
+        if job_id:
+            _JOB_PROCS.setdefault(str(job_id), set()).add(proc)
+        else:
+            _ACTIVE_PROCS.add(proc)
     except Exception:  # noqa: BLE001
         pass
 
 
-def unregister_process(proc) -> None:
+def unregister_process(proc, job_id: str | None = None) -> None:
     try:
         _ACTIVE_PROCS.discard(proc)
+        for procs in _JOB_PROCS.values():
+            procs.discard(proc)
+        for key in [k for k, v in _JOB_PROCS.items() if not v]:
+            del _JOB_PROCS[key]
     except Exception:  # noqa: BLE001
         pass
 
 
-def terminate_all() -> None:
+def terminate_job(job_id: str) -> int:
+    """Terminate ONLY the encode processes registered for this job."""
+    procs = _JOB_PROCS.pop(str(job_id), set())
+    for proc in list(procs):
+        _kill_proc(proc)
+    return len(procs)
+
+
+def terminate_all() -> int:
+    """Owner-only / shutdown path: kill every tracked encode process."""
+    count = 0
+    for procs in list(_JOB_PROCS.values()):
+        for proc in list(procs):
+            _kill_proc(proc)
+            count += 1
+    _JOB_PROCS.clear()
     for proc in list(_ACTIVE_PROCS):
-        try:
-            proc.terminate()
-        except Exception:  # noqa: BLE001
-            try:
-                proc.kill()
-            except Exception:  # noqa: BLE001
-                pass
+        _kill_proc(proc)
+        count += 1
     _ACTIVE_PROCS.clear()
+    return count
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -119,7 +152,12 @@ def quality_index(profile_or_key: str | QualityProfile) -> int:
 # ffprobe
 # ---------------------------------------------------------------------------
 def probe_media(path: str | Path) -> dict:
-    """Return {duration, width, height, has_audio, vcodec} using ffprobe."""
+    """Return {duration, width, height, has_audio, vcodec} using ffprobe.
+
+    ``ffprobe`` is not always installed next to ``ffmpeg``; when it is
+    missing the metadata is read from ``ffmpeg -i`` instead, so the
+    thumbnail timestamp and the audio/video flags still work.
+    """
     info = {"duration": 0.0, "width": 0, "height": 0, "has_audio": True, "vcodec": ""}
     try:
         proc = subprocess.run(
@@ -128,11 +166,13 @@ def probe_media(path: str | Path) -> dict:
             capture_output=True, text=True, timeout=60,
         )
         if proc.returncode != 0:
-            return info
+            return _probe_with_ffmpeg(path, info)
         data = json.loads(proc.stdout or "{}")
+    except FileNotFoundError:
+        return _probe_with_ffmpeg(path, info)
     except Exception as exc:  # noqa: BLE001
         log.warning("ffprobe failed: %s", exc)
-        return info
+        return _probe_with_ffmpeg(path, info)
     try:
         info["duration"] = float((data.get("format") or {}).get("duration") or 0.0)
         for st in data.get("streams") or []:
@@ -146,6 +186,37 @@ def probe_media(path: str | Path) -> dict:
             info["has_audio"] = False
     except Exception:  # noqa: BLE001
         pass
+    return info
+
+
+_DUR_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_SIZE_RE = re.compile(r",\s*(\d{2,5})x(\d{2,5})[\s,\[]")
+_VCODEC_RE = re.compile(r"Video:\s*([A-Za-z0-9_\-]+)")
+
+
+def _probe_with_ffmpeg(path: str | Path, info: dict) -> dict:
+    """Read the media metadata with ``ffmpeg -i`` when ffprobe is missing."""
+    try:
+        proc = subprocess.run(
+            [config.FFMPEG, "-hide_banner", "-i", str(path)],
+            capture_output=True, text=True, timeout=60,
+        )
+        blob = (proc.stderr or "") + (proc.stdout or "")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ffmpeg probe failed: %s", exc)
+        return info
+    m = _DUR_RE.search(blob)
+    if m:
+        hours, minutes, seconds = m.groups()
+        info["duration"] = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    m = _SIZE_RE.search(blob)
+    if m:
+        info["width"] = int(m.group(1))
+        info["height"] = int(m.group(2))
+    m = _VCODEC_RE.search(blob)
+    if m:
+        info["vcodec"] = m.group(1)
+    info["has_audio"] = "Audio:" in blob
     return info
 
 
@@ -167,7 +238,7 @@ def build_ffmpeg_cmd(input_path: str | Path, output_path: str | Path,
     if has_audio:
         cmd += ["-map", "0:a:0?"]
     cmd += [
-        "-vf", f"scale=-2:'min(ih,{profile.height})'",
+        "-vf", f"scale=-2:'trunc(min(ih,{profile.height})/2)*2'",
         "-c:v", profile.vcodec,
         "-preset", preset,
         "-crf", str(crf),
@@ -198,11 +269,58 @@ _TIME_RE = re.compile(r"out_time=(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)")
 _SPEED_RE = re.compile(r"speed=\s*([\d.]+x)")
 
 
+def validate_encode_output(output_path: str | Path, profile: QualityProfile | None = None,
+                           *, probe: dict | None = None,
+                           source_duration: float | None = None,
+                           source_height: int | None = None) -> dict:
+    """Verify an encoded file is a real, complete output — not just exit 0.
+
+    Checks size, duration, the presence of a video stream, the actual
+    resolution against the profile (±2 px for odd-height padding) and
+    truncation against the source duration.  Returns {ok, meta, error?}.
+    """
+    output_path = Path(output_path)
+    meta = probe if probe is not None else probe_media(output_path)
+    try:
+        size = output_path.stat().st_size
+    except OSError as exc:
+        return {"ok": False, "error": f"output missing: {exc}", "meta": meta}
+    if size < 1024:
+        return {"ok": False, "error": f"output too small ({size} B)", "meta": meta}
+    duration = float(meta.get("duration") or 0.0)
+    if duration <= 0.2:
+        return {"ok": False, "error": "output has no duration (corrupt?)", "meta": meta}
+    if not meta.get("vcodec"):
+        return {"ok": False, "error": "output has no video stream", "meta": meta}
+    if profile is not None:
+        height = int(meta.get("height") or 0)
+        if height <= 0:
+            return {"ok": False, "error": "output has no video resolution", "meta": meta}
+        # The scale filter never upscales (min(ih, height)), so a smaller
+        # output is expected when the SOURCE is smaller than the profile.
+        if height > profile.height + 2:
+            return {"ok": False,
+                    "error": f"output resolution {height}p exceeds requested {profile.height}p",
+                    "meta": meta}
+        if (source_height and source_height > profile.height + 2
+                and height < profile.height - 2):
+            return {"ok": False,
+                    "error": f"failed to downscale: {height}p output from {source_height}p source "
+                             f"for {profile.height}p profile",
+                    "meta": meta}
+    if source_duration and source_duration > 0 and duration < source_duration * 0.5:
+        return {"ok": False,
+                "error": f"output truncated ({duration:.0f}s of {source_duration:.0f}s)",
+                "meta": meta}
+    return {"ok": True, "meta": meta}
+
+
 def encode_video(input_path: str | Path, output_path: str | Path,
                  profile: QualityProfile, *, title: str | None = None,
                  duration: float | None = None,
                  crf_offset: int | None = None,
-                 progress_cb=None, timeout: int | None = None) -> dict:
+                 progress_cb=None, timeout: int | None = None,
+                 job_id: str | None = None) -> dict:
     """Encode one file. Returns {'ok', 'path', 'size', 'error'}.
 
     progress_cb(percent: float, speed: str) is called while encoding.
@@ -228,7 +346,7 @@ def encode_video(input_path: str | Path, output_path: str | Path,
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             errors="ignore", bufsize=1,
         )
-        register_process(proc)
+        register_process(proc, job_id=job_id)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"ffmpeg start failed: {exc}"}
 
@@ -271,9 +389,21 @@ def encode_video(input_path: str | Path, output_path: str | Path,
                 pass
         return {"ok": False, "error": err or f"ffmpeg exit {proc.returncode}"}
 
+    # the process exiting 0 is NOT success: verify the actual output
+    check = validate_encode_output(output_path, profile, source_duration=duration,
+                                   source_height=meta.get("height"))
+    if not check.get("ok"):
+        try:
+            output_path.unlink()
+        except OSError:
+            pass
+        return {"ok": False, "error": check.get("error", "output validation failed"),
+                "meta": check.get("meta", {})}
+
     if progress_cb:
         progress_cb(100.0, speed)
-    return {"ok": True, "path": str(output_path), "size": output_path.stat().st_size}
+    return {"ok": True, "path": str(output_path), "size": output_path.stat().st_size,
+            "meta": check.get("meta", {})}
 
 
 # ---------------------------------------------------------------------------

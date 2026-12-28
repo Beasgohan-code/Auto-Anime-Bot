@@ -16,7 +16,7 @@ import config
 from autoanime import db as db_module
 from autoanime.services import anilist
 from autoanime.services.jobs import Job, manager
-from autoanime.ui.cards import tracker_card
+from autoanime.ui.cards import simple_card, tracker_card
 from autoanime.ui.send import send_card
 from autoanime.utils.formatting import escape, parse_episode_title, parse_quality_from_title
 
@@ -168,8 +168,10 @@ class OngoingTracker:
                 if config.LOG_CHANNEL:
                     await send_card(
                         self.client, config.LOG_CHANNEL,
-                        f"<h3>📡 New episode found</h3><p><b>{escape(show)}</b> — Episode {escape(episode)}</p>"
-                        f"<blockquote>{escape(item['title'][:160])}</blockquote>",
+                        simple_card(
+                            "📡 New episode found",
+                            f"<p><b>{escape(show)}</b> — Episode {escape(episode)}</p>"
+                            f"<blockquote>{escape(str(item.get('title', ''))[:160])}</blockquote>"),
                     )
         if queued:
             log.info("tracker queued %d new episode(s)", queued)

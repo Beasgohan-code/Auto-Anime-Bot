@@ -5,10 +5,10 @@ from __future__ import annotations
 import logging
 
 from autoanime import db as db_module
-from autoanime.handlers import admin, anime, channels, manga, ongoing, posters, start, tube
+from autoanime.handlers import admin, anime, channels, manga, ongoing, owner, posters, start, tube, video
 from autoanime.handlers.common import gate_callback
 from autoanime.handlers.state import PENDING
-from autoanime.services.jobs import send_stored_quality
+from autoanime.services.jobs import manager, send_stored_quality
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, DANGER
 from autoanime.ui.send import answer_cb, edit_card
@@ -74,6 +74,28 @@ async def _get_file(client, cb, data: str) -> None:
         await answer_cb(cb, msg, alert=True)
 
 
+async def _cancel_job_cb(client, cb, job_id: str) -> None:
+    """Cancel ONE job from its progress card — ownership enforced here."""
+    user_id = cb.from_user.id
+    job = manager.get_job(job_id)
+    if job is None:
+        await answer_cb(cb, "No running or queued job with that id — it already finished.")
+        return
+    is_admin_user = False
+    try:
+        from autoanime.handlers.common import is_admin
+        is_admin_user = await is_admin(user_id)
+    except Exception:  # noqa: BLE001
+        is_admin_user = False
+    if job.user_id != user_id and not is_admin_user:
+        await answer_cb(cb, "That is not your job.", alert=True)
+        return
+    if await manager.cancel_job(job_id):
+        await answer_cb(cb, "⏹️ Cancelling this job…")
+    else:
+        await answer_cb(cb, "This job already finished.", alert=True)
+
+
 async def callback_router(client, callback) -> None:
     data = callback.data or ""
     if not data:
@@ -92,6 +114,12 @@ async def callback_router(client, callback) -> None:
             if not await gate_callback(client, callback):
                 return
             await start.help_callback(client, callback)
+            return
+        if data.startswith("jcancel:"):
+            job_id = data.split(":", 1)[1]
+            if not await gate_callback(client, callback):
+                return
+            await _cancel_job_cb(client, callback, job_id)
             return
         if data == "fsub:check":
             await _fsub_check(client, callback)
@@ -117,6 +145,11 @@ async def callback_router(client, callback) -> None:
                 return
             await manga.sources_callback(client, callback)
             return
+        if data == "animesources":
+            if not await gate_callback(client, callback):
+                return
+            await anime.sources_callback(client, callback)
+            return
 
         # everything below needs a valid, subscribed user
         if not await gate_callback(client, callback):
@@ -126,6 +159,14 @@ async def callback_router(client, callback) -> None:
 
         if head == "as" and len(parts) >= 3:
             await anime.cb_search_page(client, callback, parts[1], parts[2])
+        elif head == "ansrc" and len(parts) >= 2:
+            await anime.cb_site_page(client, callback, parts[1])
+        elif head == "ansrt" and len(parts) >= 3:
+            await anime.cb_site_toggle(client, callback, parts[1], ":".join(parts[2:]))
+        elif head == "ansra":
+            await anime.cb_site_all(client, callback)
+        elif head == "ansrx":
+            await anime.cb_site_clear(client, callback)
         elif head == "ap" and len(parts) >= 3:
             await anime.cb_pick(client, callback, parts[1], parts[2])
         elif head == "ae" and len(parts) >= 3:
@@ -181,6 +222,13 @@ async def callback_router(client, callback) -> None:
             await tube.cb_download(client, callback, parts[1], parts[2], parts[3])
         elif head == "tqa" and len(parts) >= 3:
             await tube.cb_download_all(client, callback, parts[1], parts[2])
+        # Upstream video vendors
+        elif head == "vpick" and len(parts) >= 3:
+            await video.cb_pick(client, callback, parts[1], parts[2])
+        elif head == "vep" and len(parts) >= 3:
+            await video.cb_episode(client, callback, parts[1], parts[2])
+        elif head == "vback" and len(parts) >= 2:
+            await video.cb_back(client, callback, parts[1])
         # posters
         elif head == "ppick" and len(parts) >= 3:
             await posters.cb_post_pick(client, callback, parts[1], parts[2])
@@ -208,6 +256,10 @@ async def callback_router(client, callback) -> None:
             action = parts[1] if len(parts) > 1 else ""
             key = parts[2] if len(parts) > 2 else ""
             await admin.cb_admin(client, callback, action, key)
+        elif head == "own":
+            action = parts[1] if len(parts) > 1 else ""
+            key = ":".join(parts[2:]) if len(parts) > 2 else ""
+            await owner.cb_owner(client, callback, action, key)
         else:
             await answer_cb(callback, "This button is not active anymore.", alert=False)
     except Exception as exc:  # noqa: BLE001

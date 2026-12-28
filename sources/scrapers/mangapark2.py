@@ -1,4 +1,4 @@
-# Manhua-Bot - MangaPark alternate endpoint helper (lightweight search)
+# Upstream reference - MangaPark alternate endpoint helper (lightweight search)
 
 from sources.base.scraper import Scraper
 from loguru import logger

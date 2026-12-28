@@ -25,6 +25,7 @@ import sys
 import subprocess
 import threading
 import time
+from urllib.parse import urljoin
 import uuid
 from pathlib import Path
 
@@ -58,33 +59,67 @@ _STATE: dict = {
 }
 
 
-_ACTIVE_PROCS: set = set()
+_ACTIVE_PROCS: set = set()          # untagged/legacy processes
+_JOB_PROCS: dict[str, set] = {}     # job_id -> processes owned by that job
 
 
-def register_process(proc) -> None:
+def _kill_proc(proc) -> None:
     try:
-        _ACTIVE_PROCS.add(proc)
+        proc.terminate()
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def register_process(proc, job_id: str | None = None) -> None:
+    """Track a subprocess so it can be cancelled by job (see terminate_job)."""
+    try:
+        if job_id:
+            _JOB_PROCS.setdefault(str(job_id), set()).add(proc)
+        else:
+            _ACTIVE_PROCS.add(proc)
     except Exception:  # noqa: BLE001
         pass
 
 
-def unregister_process(proc) -> None:
+def unregister_process(proc, job_id: str | None = None) -> None:
     try:
         _ACTIVE_PROCS.discard(proc)
+        for procs in _JOB_PROCS.values():
+            procs.discard(proc)
+        for key in [k for k, v in _JOB_PROCS.items() if not v]:
+            del _JOB_PROCS[key]
     except Exception:  # noqa: BLE001
         pass
 
 
-def terminate_all() -> None:
+def terminate_job(job_id: str) -> int:
+    """Terminate ONLY the processes registered for this job.
+
+    Cancelling one job must never stop another job's download or encoding
+    process — this is the cancellation primitive the job manager uses.
+    """
+    procs = _JOB_PROCS.pop(str(job_id), set())
+    for proc in list(procs):
+        _kill_proc(proc)
+    return len(procs)
+
+
+def terminate_all() -> int:
+    """Owner-only / shutdown path: kill every tracked process."""
+    count = 0
+    for procs in list(_JOB_PROCS.values()):
+        for proc in list(procs):
+            _kill_proc(proc)
+            count += 1
+    _JOB_PROCS.clear()
     for proc in list(_ACTIVE_PROCS):
-        try:
-            proc.terminate()
-        except Exception:  # noqa: BLE001
-            try:
-                proc.kill()
-            except Exception:  # noqa: BLE001
-                pass
+        _kill_proc(proc)
+        count += 1
     _ACTIVE_PROCS.clear()
+    return count
 
 
 class EngineError(RuntimeError):
@@ -211,6 +246,25 @@ def _put(progress_q, ev: dict) -> None:
         pass
 
 
+_CURL_CFFI_OK: bool | None = None
+
+
+def curl_cffi_available() -> bool:
+    """True when curl_cffi is importable (Chrome TLS impersonation).
+
+    Cached — the check runs on every engine attempt and the import result
+    cannot change while the process lives.
+    """
+    global _CURL_CFFI_OK
+    if _CURL_CFFI_OK is None:
+        try:
+            import curl_cffi  # noqa: F401
+            _CURL_CFFI_OK = True
+        except Exception:  # noqa: BLE001
+            _CURL_CFFI_OK = False
+    return _CURL_CFFI_OK
+
+
 def _fmt_bytes(n: float) -> str:
     n = float(n or 0)
     for unit in ("B", "KB", "MB", "GB"):
@@ -221,6 +275,11 @@ def _fmt_bytes(n: float) -> str:
 
 
 # --------------------------------------------------------------------------- HTTP stream (range resume)
+def urlsafe_max_hops() -> int:
+    from anime_sources.urlsafe import MAX_REDIRECT_HOPS
+    return MAX_REDIRECT_HOPS
+
+
 def _download_streaming(url: str, dest: Path, headers: dict, progress_q, max_bytes: int,
                         *, use_curl: bool) -> dict:
     part = dest.with_name(dest.name + ".part")
@@ -231,15 +290,41 @@ def _download_streaming(url: str, dest: Path, headers: dict, progress_q, max_byt
         req_headers["Range"] = f"bytes={existing}-"
     started = time.time()
     try:
+        # SSRF guard: the start URL and EVERY redirect hop must be public —
+        # stream URLs come from site-adapter HTML, so a compromised site
+        # must not be able to 302 the downloader at internal endpoints
+        from anime_sources.urlsafe import assert_public_url
+        assert_public_url(url)
         if use_curl:
             from curl_cffi import requests as creq
-            resp = creq.get(url, headers=req_headers, impersonate="chrome", stream=True, timeout=40)
+            session = creq.Session()
+            resp = None
+            target = url
+            for _hop in range(urlsafe_max_hops() + 1):
+                resp = session.get(target, headers=req_headers, impersonate="chrome",
+                                   stream=True, timeout=40, allow_redirects=False)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = resp.headers.get("location") or ""
+                if not loc:
+                    break
+                target = urljoin(getattr(resp, "url", "") or target, loc)
+                assert_public_url(target)  # private hop -> RuntimeError (below)
             status, resp_headers, chunks = resp.status_code, resp.headers, resp.iter_content(65536)
         else:
             import httpx
-            client = httpx.Client(follow_redirects=True, timeout=40.0)
-            req = client.build_request("GET", url, headers=req_headers)
-            resp = client.send(req, stream=True)
+            client = httpx.Client(follow_redirects=False, timeout=40.0)
+            target = url
+            for _hop in range(urlsafe_max_hops() + 1):
+                req = client.build_request("GET", target, headers=req_headers)
+                resp = client.send(req, stream=True)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = resp.headers.get("location") or ""
+                if not loc:
+                    break
+                target = urljoin(getattr(resp, "url", "") or target, loc)
+                assert_public_url(target)
             status, resp_headers = resp.status_code, resp.headers
             chunks = resp.iter_bytes(65536)
     except Exception as exc:  # noqa: BLE001
@@ -294,6 +379,8 @@ def _download_streaming(url: str, dest: Path, headers: dict, progress_q, max_byt
                 close()
             if not use_curl and "client" in locals():
                 client.close()
+            if use_curl and "session" in locals():
+                session.close()
         except Exception:  # noqa: BLE001
             pass
 
@@ -329,7 +416,7 @@ def _engine_aria2_cli(url, dest, headers, progress_q, sample_secs, max_bytes, **
     cmd.append(url)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             errors="ignore", cwd=str(dest.parent))
-    register_process(proc)
+    register_process(proc, job_id=kw.get("job_id"))
     tail: list[str] = []
     for line in proc.stdout or []:
         line = line.strip()
@@ -343,7 +430,7 @@ def _engine_aria2_cli(url, dest, headers, progress_q, sample_secs, max_bytes, **
             sp = re.search(r"([\d.]+[KMGT]?i?B/s)", line)
             _put(progress_q, {"percent": f"{m.group(1)}%", "speed": sp.group(1) if sp else ""})
     code = proc.wait()
-    unregister_process(proc)
+    unregister_process(proc, job_id=kw.get("job_id"))
     produced = dest if dest.exists() else None
     if code != 0 or produced is None:
         if part.exists():
@@ -458,6 +545,13 @@ def _engine_ytdlp(url, dest, headers, progress_q, sample_secs, max_bytes, **kw):
         "http_headers": {"User-Agent": UA, **{k: v for k, v in (headers or {}).items() if v}},
         "progress_hooks": [hook],
     }
+    # Cloudflare's anti-bot challenge answers yt-dlp's plain urllib stack with
+    # "HTTP Error 403 caused by Cloudflare anti-bot challenge; try again with
+    # --extractor-args \"generic:impersonate\"".  That impersonation needs
+    # curl_cffi (a hard dependency) — without it yt-dlp refuses to run, so
+    # the switch is only armed when the import actually works.
+    if curl_cffi_available():
+        opts["extractor_args"] = {"generic": {"impersonate": ["chrome"]}}
     if sample_secs and sample_secs > 0:
         opts["download_ranges"] = lambda info, ydl: [{"start_time": 0, "end_time": sample_secs}]
         opts["force_keyframes_at_cuts"] = False
@@ -529,15 +623,28 @@ def _engine_you_get(url, dest, headers, progress_q, sample_secs, max_bytes, **kw
     if sample_secs or max_bytes:
         raise EngineUnavailable("you-get cannot stop early")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, "-o", str(dest.parent), "-O", dest.name, url]
-    for k, v in (headers or {}).items():
-        if v:
-            cmd[1:1] = ["--header", f"{k}: {v}"]
+    # you-get's option set has NO --header: its parser answers
+    # "error: unrecognized arguments" and exits before a connection is made,
+    # so custom headers cannot be forwarded through this engine.
+    # -O takes the name WITHOUT the extension — you-get appends ".mp4"/".ts"
+    # itself, so the file lands as <stem>.<ext>.
+    cmd = [binary, "-o", str(dest.parent), "-O", dest.stem, url]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
-    if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
+    produced = dest if dest.exists() and dest.stat().st_size > 0 else None
+    if produced is None:
+        candidates = [c for c in dest.parent.glob(dest.stem + ".*")
+                      if c.is_file() and c.stat().st_size > 0]
+        if candidates:
+            produced = max(candidates, key=lambda c: c.stat().st_mtime)
+    if proc.returncode != 0 or produced is None:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
         raise RuntimeError(f"you-get exit {proc.returncode}: {tail[:240]}")
-    return {"path": str(dest), "bytes": dest.stat().st_size}
+    if produced != dest:
+        try:
+            os.replace(produced, dest)
+        except OSError:
+            dest = produced
+    return {"path": str(dest), "bytes": Path(dest).stat().st_size}
 
 
 # --------------------------------------------------------------------------- Wget2
@@ -548,10 +655,17 @@ def _engine_wget2(url, dest, headers, progress_q, sample_secs, max_bytes, **kw):
     if sample_secs or max_bytes:
         raise EngineUnavailable("wget2 early stop not supported")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, "-q", "--show-progress", "-O", str(dest), "--continue", url]
-    for k, v in (headers or {}).items():
-        if v:
-            cmd[1:1] = ["--header", f"{k}: {v}"]
+    # GNU Wget2 has NO "--show-progress" flag — that spelling belonged to the
+    # old wget2 alpha.  The released wget2 rejects it with
+    # "exit 2: Unknown option 'show-progress'", so the engine died before it
+    # ever opened the connection.  Wget2's own switch is
+    # "--progress=TYPE[:STYLE]"; we never parse its output, so it stays off.
+    cmd = [binary, "-q", "-O", str(dest), "--continue", url]
+    # send the browser UA too — wget2's default "Wget2/x.y" UA is refused by
+    # most CDNs (and outright blocked by Cloudflare-fronted ones).
+    all_headers = {"User-Agent": UA, **{k: v for k, v in (headers or {}).items() if v}}
+    for k, v in all_headers.items():
+        cmd += ["--header", f"{k}: {v}"]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
     if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
@@ -567,7 +681,13 @@ def _engine_axel(url, dest, headers, progress_q, sample_secs, max_bytes, **kw):
     if sample_secs or max_bytes:
         raise EngineUnavailable("axel early stop not supported")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, "-q", "-o", str(dest), "-n", "8", url]
+    # axel 2.x takes raw "Key: Value" strings via --header and the browser UA
+    # via --user-agent.  Without them the CDN sees axel's own UA and answers
+    # 403 (it did exactly that in production).
+    cmd = [binary, "-q", "-o", str(dest), "-n", "8", "--user-agent", UA]
+    for k, v in (headers or {}).items():
+        if v and k.lower() != "user-agent":
+            cmd += ["--header", f"{k}: {v}"]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
     if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
@@ -581,15 +701,27 @@ def _engine_nm3u8dlre(url, dest, headers, progress_q, sample_secs, max_bytes, **
     if not binary:
         raise EngineUnavailable("N_m3u8DL-RE not installed")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [binary, url, "--save-dir", str(dest.parent), "--save-name", dest.stem, "--auto-select"]
+    # --tmp-dir keeps N_m3u8DL-RE's scratch (segments, meta json) inside the
+    # job's work dir; by default it would drop them in the bot's cwd.
+    tmp_dir = dest.parent / ".nm3u8"
+    cmd = [binary, url, "--save-dir", str(dest.parent), "--save-name", dest.stem,
+           "--tmp-dir", str(tmp_dir), "--auto-select", "--no-log", "--disable-update-check"]
+    # N_m3u8DL-RE takes "Key: Value" headers via -H/--header (one per flag).
+    # Without the Referer the CDN behind a Cloudflare-fronted host answers 403.
+    all_headers = {"User-Agent": UA, **{k: v for k, v in (headers or {}).items() if v}}
+    for k, v in all_headers.items():
+        cmd += ["--header", f"{k}: {v}"]
+    ff = shutil.which(config.FFMPEG) or shutil.which("ffmpeg")
+    if ff:
+        cmd += ["--ffmpeg-binary-path", ff]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore")
     produced = dest if dest.exists() else None
     if produced is None:
-        # N_m3u8DL-RE may append .mp4/.mkv
-        for cand in dest.parent.glob(dest.stem + "*"):
-            if cand.is_file() and cand.stat().st_size > 0:
-                produced = cand
-                break
+        # N_m3u8DL-RE appends the container extension (.mp4/.mkv) itself
+        candidates = [c for c in dest.parent.glob(dest.stem + ".*")
+                      if c.is_file() and c.stat().st_size > 0]
+        if candidates:
+            produced = max(candidates, key=lambda c: c.stat().st_mtime)
     if proc.returncode != 0 or produced is None:
         tail = " | ".join([ln for ln in (proc.stdout or "").splitlines() if ln.strip()][-3:])
         raise RuntimeError(f"N_m3u8DL-RE exit {proc.returncode}: {tail[:240]}")
@@ -617,9 +749,12 @@ _ENGINES = {
 # --------------------------------------------------------------------------- public API
 def download(url: str, dest_dir: str | Path, filename: str, *, headers: dict | None = None,
              order: list[str] | None = None, progress_q=None, sample_secs: int = 0,
-             max_bytes: int = 0, kind: str = "auto", label: str = "") -> dict:
+             max_bytes: int = 0, kind: str = "auto", label: str = "",
+             job_id: str | None = None) -> dict:
     """Download ``url`` with engine fallback.
 
+    ``job_id`` tags any subprocess an engine spawns so the job manager can
+    cancel it in isolation (see ``terminate_job``).
     Returns {"ok": True, "path", "engine", "tried":[{engine, ok, error}], "partial"}.
     Raises EngineError when every engine fails.
     """
@@ -631,7 +766,7 @@ def download(url: str, dest_dir: str | Path, filename: str, *, headers: dict | N
     for name in engines:
         fn = _ENGINES[name]
         try:
-            res = fn(url, dest, headers or {}, progress_q, sample_secs, max_bytes)
+            res = fn(url, dest, headers or {}, progress_q, sample_secs, max_bytes, job_id=job_id)
         except EngineUnavailable as exc:
             log.debug("engine %s skipped: %s", name, exc)
             tried.append({"engine": name, "ok": False, "skipped": str(exc)})

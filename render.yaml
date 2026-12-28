@@ -1,0 +1,41 @@
+# Render blueprint for Auto-Anime-Bot.
+#
+# The bot keeps itself alive with a keep-alive server
+# (autoanime/services/keepalive.py).  Render polls /health for readiness
+# and restarts the service when the heartbeat goes stale.
+services:
+  - type: web
+    name: auto-anime-bot
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: |
+      apt-get update && apt-get install -y --no-install-recommends ffmpeg aria2 wget2 axel fonts-dejavu-core ca-certificates curl
+      pip install --upgrade pip && pip install -r requirements.txt
+      python scripts/fetch_binary.py /usr/local/bin || echo "N_m3u8DL-RE unavailable — the ffmpeg HLS engine will be used"
+    startCommand: python bot.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: KEEP_ALIVE_SELF_PING
+        value: "true"
+      - key: KEEP_ALIVE_MAX_AGE
+        value: "120"
+      - key: KEEP_ALIVE_WATCHDOG_INTERVAL
+        value: "30"
+      # The self-ping needs the public URL of this service; Render sets
+      # RENDER_EXTERNAL_URL automatically.
+      - key: KEEP_ALIVE_PING_INTERVAL
+        value: "300"
+      # Optional — add your own secrets in the Render dashboard:
+      # - key: API_ID
+      # - key: API_HASH
+      # - key: BOT_TOKEN
+      # - key: OWNER_ID
+      # - key: LOG_CHANNEL
+      # - key: MAIN_CHANNEL
+      # - key: PREMIUM_EMOJI
+      # - key: PREMIUM_EMOJI_SEED
+      #   value: "true"

@@ -206,9 +206,55 @@ async def run_anime(query: str) -> list[dict]:
             row["sec"] = round(time.time() - t0, 1)
         return row
 
-    pairs = list(available_anime_sources())
+    pairs = [p for p in available_anime_sources() if p[0] != "arena"]
     rows = list(await asyncio.gather(*(one(pid, name) for pid, name in pairs)))
+    rows.extend(await run_anime_sites(query))
     return rows
+
+
+async def run_anime_sites(query: str, jobs: int = 8) -> list[dict]:
+    """Health-check the vendored anime-site catalogue, one row per site."""
+    from anime_sources import arena_sites
+
+    sites = list(arena_sites.all_sites(adult=True))
+    sem = asyncio.Semaphore(max(1, jobs))
+
+    async def one(site):
+        t0 = time.time()
+        row = {"id": site.key, "name": site.name, "ok": False, "results": 0,
+               "chapters": 0, "pages": 0, "img_bytes": 0, "error": "", "example": ""}
+        async with sem:
+            try:
+                rows = await asyncio.wait_for(
+                    arena_sites.search_site(site.key, query), timeout=25)
+                row["results"] = len(rows or [])
+                if not rows:
+                    row["error"] = "search returned 0 results"
+                    return row
+                row["example"] = str(rows[0].get("title") or "")[:40]
+                info = await asyncio.wait_for(
+                    arena_sites.series_for(rows[0]["id"]), timeout=25)
+                eps = (info or {}).get("episodes") or []
+                row["chapters"] = len(eps)
+                if not eps:
+                    row["error"] = "no episodes"
+                    return row
+                found = await asyncio.wait_for(
+                    arena_sites.streams_for(rows[0]["id"], eps[0].get("num")), timeout=25)
+                row["pages"] = len(found or [])
+                if found:
+                    row["ok"] = True
+                else:
+                    row["error"] = "no stream urls"
+            except asyncio.TimeoutError:
+                row["error"] = "timeout"
+            except Exception as exc:  # noqa: BLE001
+                row["error"] = f"{type(exc).__name__}: {exc}"[:100]
+            finally:
+                row["sec"] = round(time.time() - t0, 1)
+        return row
+
+    return list(await asyncio.gather(*(one(s) for s in sites)))
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +366,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--query", default="solo leveling")
     ap.add_argument("--anime", action="store_true")
+    ap.add_argument("--anime-sites", action="store_true",
+                    help="health-check the vendored anime-site catalogue only")
     ap.add_argument("--tube", action="store_true")
     ap.add_argument("--ids", default="")
     ap.add_argument("--jobs", type=int, default=10)
@@ -334,6 +382,18 @@ def main() -> int:
         if args.json:
             Path(args.json).write_text(json.dumps(rows, indent=2))
         return 0 if ok else 1
+    if args.anime_sites:
+        rows = asyncio.run(run_anime_sites(args.query))
+        for r in rows:
+            state = "KEEP" if r["ok"] else "FAIL"
+            note = r["example"] if r["ok"] else r["error"]
+            print(f"{r['id']:<16}{state:<7}res={r['results']:<4}eps={r['chapters']:<4}"
+                  f"streams={r['pages']:<4}{r.get('sec', 0):>5.1f}s  {note}")
+        ok = sum(1 for r in rows if r["ok"])
+        print(f"healthy anime sites: {ok}/{len(rows)}")
+        if args.json:
+            Path(args.json).write_text(json.dumps(rows, indent=2))
+        return 0 if all(r["ok"] for r in rows) else 1
     if args.anime:
         rows = asyncio.run(run_anime(args.query))
         for r in rows:

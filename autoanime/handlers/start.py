@@ -25,6 +25,7 @@ HELP_COMMANDS = [
     ("anime <name>", "Search anime across every source"),
     ("manga <name>", "Search manhua / manga (PDF or CBZ)"),
     ("tube <name|url>", "Search tube sites or resolve a video URL (yt-dlp)"),
+    ("video <name>", "Search the video vendors (14 sites)"),
     ("dl <source> <id> [ch]", "Direct manhua chapter download"),
     ("sources", "List every loaded anime + manga source"),
     ("format pdf|cbz", "Pick your manhua file format"),
@@ -50,7 +51,7 @@ HELP_COMMANDS = [
     ("about", "About this bot"),
     ("engines", "Download engine health and fallback stats (admin)"),
     ("favorites", "Your saved anime (❤ on any episode list)"),
-    ("cancel", "Cancel the current prompt or broadcast"),
+    ("cancel", "Cancel pending input, broadcast and your running jobs"),
     ("setmap <channel> <anime>", "Send an anime's episodes to its own channel (admin)"),
     ("maplist / unmap", "List or remove mapped channels (admin)"),
     ("makechannel <anime>", "Create an anime channel with the user session (admin)"),
@@ -58,6 +59,8 @@ HELP_COMMANDS = [
     ("fsubadd / fsubdel <channel>", "Add or remove a force-sub channel (admin)"),
     ("addchnl / mychnls / removechnl", "Manage your poster channels"),
     ("brand <text>", "Set the brand text drawn on your posters"),
+    ("owner", "Owner control panel (owner)"),
+    ("encmode all|owner|off", "Who gets encoded files (owner)"),
 ]
 
 
@@ -69,6 +72,7 @@ async def _home_stats() -> dict:
     return {
         "users": users,
         "anime_sources": len(anime_search.available_anime_sources()),
+        "anime_sites": anime_search.arena_site_count(),
         "manga_sources": len(list_manga_sources()),
         "tube_sources": len(tube_service.list_tube_sources()) if config.TUBE_ENABLED else 0,
     }
@@ -107,6 +111,7 @@ async def start_cmd(client, message) -> None:
             await send_card(client, message.chat.id,
                             cards.simple_card("📥 File link" if ok else "⚠️ File link", msg),
                             reply_to=message.id)
+            return
     user = message.from_user
     stats = await _home_stats()
     html = cards.home_card(config.BOT_NAME, user.first_name or "friend", stats)

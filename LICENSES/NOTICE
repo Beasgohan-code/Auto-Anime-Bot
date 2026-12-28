@@ -15,12 +15,25 @@ open-source projects:
   links, channel quality link buttons, force-sub and auto-delete.
 - abhinai2244/Anime-Poster-Bot - 14 poster styles, templates, font download and
   branding; invisible LSB watermark module.
-- Beasgohan-code/Manhua-Bot (GPL-3.0) - manga/manhua scrapers, theme scraper
+- Beasgohan-code/Manhua-Bot (GPL-3.0) - manga/manhua scrapers, theme scraper,
+  display-width-aware monospace table renderer (autoanime/ui/tgui.py)
   families (Madara, MangaThemesia, Keyoapp, HeanCms, ZeistManga ...) and the
   site catalog.
+- Beasgohan-code/Manhua-Bot, branch arena/8c55d1a3-manhua-bot (GPL-3.0) - 21
+  further scraper families vendored in sources/scrapers/ (bakkin, eromuse,
+  ezmanhwa, galleryadults, guya, hentaihand, manga18, mangacatalog,
+  mangadventure, mangahub, mangak, mangaverse, manhuarm, monochrome,
+  moonlighttl, renascans, solomanga, vercomics, vinetheme, yiimadara,
+  zinmangaart) with their site catalog in sources/scrapers/_arena_catalog.py,
+  the video vendor package in sources/video/ (14 vendors), and the
+  keep-alive / health server adapted into autoanime/services/keepalive.py.
 - Beasgohan-code/AnimeDL (GPL-3.0) - multi-source anime engine (anime_sources)
   and stream downloader.
 - Badmunda05/richgram and rjriajul/wzgram - rich messages and Telegram framework.
+- abbosahmad/telegram-premium-emojis (MIT) - the Telegram custom-emoji id catalogue
+  used to build autoanime/services/emoji_catalogue.py (all_emojis.json).
+- ismoillooff/Emoj-To-Web (MIT) - the Telegram custom-emoji id packs used to build
+  autoanime/services/emoji_catalogue.py (all.json).
 
 Runtime tools and libraries keep their own licenses: yt-dlp (Unlicense),
 curl_cffi (MIT), httpx (BSD-3-Clause), aria2 (GPL-2.0-or-later, separate
@@ -1390,3 +1403,24 @@ the library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
 
+==============================================================================
+MIT License - telegram-premium-emojis / Emoj-To-Web
+==============================================================================
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

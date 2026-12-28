@@ -1,4 +1,4 @@
-# Manhua-Bot - Mangator
+# Upstream reference - Mangator
 from sources.scrapers._madara import MadaraBase
 
 class MangatorWebs(MadaraBase):

@@ -68,6 +68,17 @@ def _is_network_dead(exc: Exception) -> bool:
     return any(m in text for m in _DNS_MARKERS)
 
 
+def _source_type(provider_id: str, provider_name: str, source_type: str) -> str:
+    """Human label for one search hit.
+
+    The arena catalogue returns the *site* name as the result type, so the
+    provider name would only add noise ("Anime Sites · 9anime").
+    """
+    if provider_id == "arena":
+        return source_type or provider_name
+    return f"{provider_name} · {source_type}" if source_type else provider_name
+
+
 def search_provider(provider_id: str, query: str) -> list:
     """Search one provider; returns dicts shaped like the legacy scrapers'
     results so the Telegram layer needs no special casing."""
@@ -81,7 +92,8 @@ def search_provider(provider_id: str, query: str) -> list:
                 "title": r.title,
                 # namespaced ids flow through the existing callback chain
                 "id": f"{provider_id}:{r.id}",
-                "type": f"{provider.name} · {r.type}" if r.type else provider.name,
+                "type": _source_type(provider_id, provider.name, r.type),
+                "source_name": r.type or provider.name,
                 "provider": provider_id,
             }
             for r in provider.search(query)
@@ -160,7 +172,7 @@ def _cross_source_recover(url, progress_queue, name_hint=None):
             from anime_sources.base import cached_streams as _cs2
             for name in name_candidates:
                 words = [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
-                for src in ("hianime", "anikoto", "animesalt", "animegg"):
+                for src in ("hianime", "anikoto", "animesalt", "animegg", "arena"):
                     try:
                         results = search_provider(src, name)
                     except Exception as _se:
@@ -224,7 +236,7 @@ def _cross_source_recover(url, progress_queue, name_hint=None):
         "cross-source recovery: '%s' ep=%s from %s", query, ep_num, u[:60])
     progress_queue.put({"status": f"🔁 ꜱᴏᴜʀᴄᴇ ꜰᴀɪʟᴇᴅ — ꜰɪɴᴅɪɴɢ '{query}' ᴏɴ ᴀɴᴏᴛʜᴇʀ ꜱᴏᴜʀᴄᴇ…"})
     from anime_sources.base import cached_streams as _cs
-    for src in ("hianime", "anikoto", "animesalt", "animegg"):
+    for src in ("hianime", "anikoto", "animesalt", "animegg", "arena"):
         try:
             results = search_provider(src, query)
             if not results:
@@ -402,7 +414,7 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     from config import FORMAT as _F  # re-read inside thread-safe scope
     base_name = sanitize(_F.format(
         season=season, episode=ep_num, title=title,
-        quality=f"{qual_str}p", audio="JP",
+        quality=qual_str if qual_str == "auto" else f"{qual_str}p", audio="JP",
     ))
 
     stream = pick(resolved.streams, quality if quality.isdigit() else "")

@@ -1,4 +1,4 @@
-# Manhua-Bot - Hentai2Read (adult)
+# Upstream reference - Hentai2Read (adult)
 from sources.base.scraper import Scraper
 from bs4 import BeautifulSoup
 from loguru import logger

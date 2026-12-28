@@ -173,6 +173,21 @@ async def cb_admin(client, cb, action: str, key: str = "") -> None:
         await edit_card(client, cb.message.chat.id, cb.message.id, html, markup)
         await answer_cb(cb)
         return
+    if action == "stats":
+        from autoanime.services import keepalive
+        await answer_cb(cb)
+        await edit_card(client, cb.message.chat.id, cb.message.id,
+                        cards.stats_card(await _stats_rows(),
+                                         system=keepalive._runtime_resources()),
+                        kb([btn("⚙️ Manage", "adm:open", style=PRIMARY, raw=True),
+                            btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True),
+                            btn("🏠 Home", "home", style=DANGER)]))
+        return
+    if action == "adminsettings":
+        await answer_cb(cb)
+        await edit_card(client, cb.message.chat.id, cb.message.id,
+                        await _manage_card(), _manage_buttons())
+        return
     if action == "open":
         await answer_cb(cb)
     elif action == "enginetest":
@@ -318,9 +333,8 @@ async def users_cmd(client, message) -> None:
                     reply_to=message.id)
 
 
-async def stats_cmd(client, message) -> None:
-    if not await _require_admin(client, message):
-        return
+async def _stats_rows() -> list[tuple[str, str]]:
+    """The rows shown by /stats (shared by the command and the button)."""
     try:
         usage = shutil.disk_usage(config.DATA_DIR)
         disk = f"{human_size(usage.used)} / {human_size(usage.total)} used"
@@ -331,7 +345,7 @@ async def stats_cmd(client, message) -> None:
     except Exception:  # noqa: BLE001
         db_size = "—"
     admins = set(await db.list_admins()) | set(config.ADMINS) | ({config.OWNER_ID} if config.OWNER_ID else set())
-    rows = [
+    return [
         ("👥 Users", str(await db.count_users())),
         ("👮 Admins", str(len(admins))),
         ("📋 Queue / active", f"{manager.queue_size()} / {len(manager.active)}"),
@@ -349,7 +363,15 @@ async def stats_cmd(client, message) -> None:
         ("💽 Disk", disk),
         ("📡 Tracker", "ON" if config.TRACKER_ENABLED else "OFF"),
     ]
-    await send_card(client, message.chat.id, cards.stats_card(rows),
+
+
+async def stats_cmd(client, message) -> None:
+    if not await _require_admin(client, message):
+        return
+    rows = await _stats_rows()
+    from autoanime.services import keepalive
+    await send_card(client, message.chat.id,
+                    cards.stats_card(rows, system=keepalive._runtime_resources()),
                     kb([btn("⚙️ Manage", "adm:open", style=PRIMARY, raw=True),
                         btn("🧾 Log file", "adm:logs", style=PRIMARY, raw=True),
                         btn("🏠 Home", "home", style=DANGER)]),
@@ -402,15 +424,55 @@ async def finish_broadcast(client, message, text: str) -> None:
 
 
 async def cancel_cmd(client, message) -> None:
-    """Cancel a pending prompt or a running broadcast."""
+    """Cancel a pending prompt, a running broadcast, and the user's jobs.
+
+    ``/cancel`` clears pending input, flags a running broadcast to stop,
+    and cancels ALL of the caller's active + queued download jobs.
+    Admins may target a specific job of any user with ``/cancel <job_id>``;
+    non-admins may target one of their own jobs the same way.
+    """
     if not await gate(client, message):
         return
     uid = message.from_user.id
     PENDING.pop(uid, None)
     _BROADCAST_STOP.add(uid)
-    await send_card(client, message.chat.id, cards.simple_card(
-        "⏹️ Cancelled", "Pending input cleared. A running broadcast stops after the current user."),
-        reply_to=message.id)
+
+    from autoanime.services.jobs import manager
+
+    arg = (message.text or "").split(None, 1)
+    target = arg[1].strip() if len(arg) > 1 else ""
+    cancelled = 0
+    if target:
+        job = manager.get_job(target)
+        if job is None:
+            await send_card(client, message.chat.id, cards.simple_card(
+                "⚠️ Nothing to cancel",
+                "No running or queued job with that id — it already finished."),
+                reply_to=message.id)
+            return
+        if job.user_id != uid and uid != config.OWNER_ID and not await is_admin(uid):
+            await send_card(client, message.chat.id, cards.simple_card(
+                "🚫 Not your job", "You can only cancel your own downloads."),
+                reply_to=message.id)
+            return
+        if await manager.cancel_job(target):
+            cancelled = 1
+    else:
+        for job in manager.jobs_for_user(uid):
+            if await manager.cancel_job(job.id):
+                cancelled += 1
+
+    if cancelled:
+        plural = "job" if cancelled == 1 else "jobs"
+        body = (f"Pending input cleared. Cancelled <b>{cancelled}</b> {plural} — "
+                "their downloads stop and other jobs were not affected.")
+        title = "⏹️ Cancelled"
+    else:
+        title = "⏹️ Cancelled"
+        body = ("Pending input cleared. A running broadcast stops after the "
+                "current user. You have no active downloads.")
+    await send_card(client, message.chat.id, cards.simple_card(title, body),
+                    reply_to=message.id)
 
 
 async def addadmin_cmd(client, message) -> None:

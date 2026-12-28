@@ -1,4 +1,4 @@
-"""Pass 5: manga site catalog from Beasgohan-code/Manhua-Bot (arena branch).
+"""Pass 5: manga site catalog from an upstream reference (see LICENSES/NOTICE).
 
 Each class binds one real site to its theme scraper family (Madara,
 MangaThemesia, Keyoapp, HeanCms, ZeistManga ...).  Only the classes

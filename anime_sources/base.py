@@ -206,6 +206,59 @@ def looks_like_challenge(text: str) -> bool:
     return any(m in text for m in _CHALLENGE_MARKERS)
 
 
+# ---------------------------------------------------------------------------
+#  Stream-header probe — Cloudflare-fronted HLS CDNs (hls.dramahot.top &
+#  friends) accept the playlist only for ONE specific Referer (and bounce
+#  everything else with 403).  Resolvers used to guess one Referer and hand
+#  it to the download engines unverified; when the guess was wrong every
+#  engine failed with the same 403.  The probe instead verifies each
+#  candidate against the playlist itself and returns the header set that
+#  actually worked — the engines then repeat a request that is known good.
+# ---------------------------------------------------------------------------
+def probe_stream_headers(url: str, referer_candidates: list,
+                         expect_m3u8: bool = True,
+                         timeout=(6, 15)) -> dict:
+    """Return the header set that actually fetches ``url``.
+
+    ``referer_candidates`` is an ordered list of Referer values (strings or
+    None — None means "send no Referer").  Each candidate is tried with the
+    browser UA and a Chrome TLS fingerprint until one returns a usable
+    playlist.  Never raises: when every candidate fails, the first non-null
+    Referer is returned as the best guess (the previous behaviour).
+    """
+    mod = curl_session()
+    fallback = {"User-Agent": DEFAULT_UA}
+    for candidate in referer_candidates:
+        if candidate:
+            fallback.setdefault("Referer", candidate)
+        if not url:
+            continue
+        headers = {"User-Agent": DEFAULT_UA}
+        if candidate:
+            headers["Referer"] = candidate
+        if mod is None:
+            try:
+                resp = http_session().get(url, headers=headers, timeout=timeout)
+                code = getattr(resp, "status_code", 0)
+                body = getattr(resp, "text", "") or ""
+            except Exception:  # noqa: BLE001
+                continue
+        else:
+            try:
+                resp = mod.get(url, headers=headers, timeout=timeout,
+                               impersonate="chrome124")
+                code = getattr(resp, "status_code", 0)
+                body = getattr(resp, "text", "") or ""
+            except Exception:  # noqa: BLE001
+                continue
+        if code != 200 or looks_like_challenge(body[:4000]):
+            continue
+        if expect_m3u8 and "#EXTM3U" not in body[:400] and not body.lstrip().startswith("{"):
+            continue
+        return headers
+    return fallback
+
+
 def describe_source_error(e: Exception) -> str:
     """One-line human reason a source probe failed (for /sources rows)."""
     if isinstance(e, SourceError):
@@ -292,6 +345,9 @@ def get_provider(provider_id: str) -> BaseProvider:
     if provider_id == "hianime":
         from anime_sources.hianime import HianimeSource
         return HianimeSource()
+    if provider_id == "arena":
+        from anime_sources.arena import ArenaSource
+        return ArenaSource()
     if provider_id == "allanime":
         from anime_sources.allanime import AllAnimeSource
         return AllAnimeSource()
@@ -333,7 +389,7 @@ def get_provider(provider_id: str) -> BaseProvider:
 
 # Sources available in the /manage source cycle (order matters).
 # Legacy sources ("animetsu", "aniwatch") are handled by the original scrapers.
-SOURCE_CYCLE = ["hianime", "anikoto", "animesalt", "allanime", "animegg", "aniwave", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch"]
+SOURCE_CYCLE = ["arena", "hianime", "anikoto", "animesalt", "allanime", "animegg", "aniwave", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch"]
 
 SOURCE_NAMES = {
     "zangetsu": "🌀 Zangetsu",
@@ -352,6 +408,7 @@ SOURCE_NAMES = {
     "animegg": "🥚 AnimeGG",
     "consumet": "🛰️ Consumet",
     "aniwatchapi": "🛰️ Aniwatch API",
+    "arena": "🌐 Anime Sites",
 }
 
 
@@ -367,7 +424,7 @@ def is_provider_url(url: str) -> bool:
     return (
         u.startswith(("allanime://", "animepahe://", "consumet://", "aniwatchapi://", "zangetsu://",
                       "aniwave://", "animegg://", "aniworld://", "animeworldind://",
-                      "anikoto://", "animesalt://"))
+                      "anikoto://", "animesalt://", "arena://"))
         or "hianime" in u
         or "aniwatchtv" in u
         or "zangetsu" in u
@@ -380,11 +437,17 @@ def is_provider_url(url: str) -> bool:
 def next_episode_url(url: str):
     """Best-effort URL of the NEXT episode for continue-watching.
 
-    Works for episode-numbered URL schemes (hianime, allanime, gogo).
+    Works for episode-numbered URL schemes (hianime, allanime, gogo, arena).
     Returns None for session-based schemes (animepahe) or unparseable URLs.
     """
     if not url:
         return None
+    m = re.match(r"arena://([^/]+)/([0-9.]+)/(.+)$", url)
+    if m:
+        try:
+            return f"arena://{m.group(1)}/{int(float(m.group(2))) + 1}/{m.group(3)}"
+        except ValueError:
+            return None
     m = re.match(r"allanime://([^/]+)/([0-9.]+)$", url)
     if m:
         try:
@@ -409,6 +472,8 @@ def next_episode_url(url: str):
 
 def provider_id_for_url(url: str) -> str:
     u = (url or "").lower()
+    if u.startswith("arena://"):
+        return "arena"
     if u.startswith("anikoto://"):
         return "anikoto"
     if u.startswith("animesalt://"):

@@ -25,7 +25,7 @@ from typing import Optional
 
 import requests
 
-from anime_sources.base import http_session
+from anime_sources.base import http_session, probe_stream_headers
 from bs4 import BeautifulSoup
 
 try:
@@ -250,14 +250,15 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
     """Direct route via megaplay.buzz / vidwish.live (no token, no AES).
 
     ep_id is the hianime-style numeric episode id. Returns
-    {file, tracks[]} or None.
+    {file, tracks[], referer} or None.
     """
     mode = "sub" if mode != "dub" else "dub"
     for domain, base in (("megaplay", MEGAPLAY_URL), ("vidwish", VIDWISH_URL)):
         try:
+            referer = f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/"
             page = _get(
                 f"{base}{ep_id}/{mode}",
-                headers={**_HEADERS, "Referer": f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/"},
+                headers={**_HEADERS, "Referer": referer},
             )
             if page is None:
                 continue
@@ -267,7 +268,7 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
             data = _get_json(
                 f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/stream/getSources?id={m.group(1)}",
                 headers={**_HEADERS, "X-Requested-With": "XMLHttpRequest",
-                         "Referer": f"https://{domain}.{'buzz' if domain == 'megaplay' else 'live'}/"},
+                         "Referer": referer},
             )
             if isinstance(data, dict):
                 src = data.get("sources")
@@ -275,8 +276,22 @@ def megaplay_fallback(ep_id: str, mode: str = "sub") -> Optional[dict]:
                 # decodable on this route — skip), or junk; only a dict with
                 # a file is usable here
                 if isinstance(src, dict) and src.get("file"):
-                    return {"file": src["file"],
-                            "tracks": data.get("tracks") or []}
+                    file_url = str(src["file"])
+                    # The CDN (hls.dramahot.top & friends) accepts the
+                    # playlist only for one specific Referer — verify the
+                    # candidates against the real playlist and hand the
+                    # winning header set to the engines.
+                    is_m3u8 = ".m3u8" in file_url
+                    headers = probe_stream_headers(
+                        file_url,
+                        [f"{base}{ep_id}/{mode}", referer,
+                         "https://hianime.to/", None],
+                        expect_m3u8=is_m3u8,
+                    )
+                    return {"file": file_url,
+                            "tracks": data.get("tracks") or [],
+                            "referer": referer,
+                            "headers": headers}
         except Exception as e:
             logger.debug("megaplay fallback failed on %s: %s", domain, e)
     return None

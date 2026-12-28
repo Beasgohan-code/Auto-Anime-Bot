@@ -59,12 +59,39 @@ from autoanime.ui.send import LivePanel  # noqa: E402
 from autoanime.ui.templates import decode_deeplink, make_ep_key  # noqa: E402
 
 RESULTS: list[tuple[bool, str, str]] = []
+SKIPPED: list[tuple[str, str]] = []
 
 
 def step(ok: bool, name: str, detail: str = "") -> bool:
     RESULTS.append((bool(ok), name, detail))
     print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f" — {detail}" if detail else ""), flush=True)
     return bool(ok)
+
+
+def skip(name: str, detail: str) -> None:
+    """Record a check that cannot run here (e.g. no outbound network)."""
+    SKIPPED.append((name, detail))
+    print(f"[SKIP] {name} — {detail}", flush=True)
+
+
+def net_reachable(host: str, timeout: float = 8.0) -> bool:
+    """HTTP-level pre-flight so offline runs report SKIP instead of FAIL.
+
+    A plain TCP connect succeeds through transparent proxies even when the
+    site is unreachable, so this actually performs an HTTPS request.
+    """
+    import urllib.error
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            f"https://{host}/", headers={"User-Agent": "aab-e2e/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status < 500
+    except urllib.error.HTTPError as exc:
+        return exc.code < 500  # got a real response from the site
+    except Exception:  # noqa: BLE001
+        return False
+
 
 
 def buttons_of(markup) -> list:
@@ -151,11 +178,15 @@ async def run() -> int:
     user = MockUser(OWNER, "Tester", "tester")
 
     # ---- 1. live search / episodes / resolve -------------------------------
-    info = await live_search_stage()
-    step(info["results"] > 0 and info["episodes"] > 0 and bool(info["stream_host"]),
-         "live search -> episodes -> stream resolve",
-         f"{info.get('title', '')!r} results={info['results']} eps={info['episodes']} "
-         f"host={info['stream_host']} {info['error']}".strip())
+    if net_reachable("hianime.to"):
+        info = await live_search_stage()
+        step(info["results"] > 0 and info["episodes"] > 0 and bool(info["stream_host"]),
+             "live search -> episodes -> stream resolve",
+             f"{info.get('title', '')!r} results={info['results']} eps={info['episodes']} "
+             f"host={info['stream_host']} {info['error']}".strip())
+    else:
+        skip("live search -> episodes -> stream resolve",
+             "hianime.to unreachable (offline run)")
 
     # ---- 2. source video (download stand-in) --------------------------------
     workdir = Path(TMP) / "job_e2e"
@@ -251,11 +282,16 @@ async def run() -> int:
     step(ok_cmd, "/start dl_<token> handler sends the file", "")
 
     # ---- 9. tube path: live search -> resolve (site scraper / yt-dlp) ---------
-    tinfo = await live_tube_stage()
-    step(tinfo["hits"] > 0 and bool(tinfo["stream"]),
-         "tube: live search -> video page -> stream URL",
-         f"{tinfo['title'][:30]!r} hits={tinfo['hits']} ext={tinfo['ext']} "
-         f"{tinfo['stream'][:48]} {tinfo['error']}".strip())
+    tinfo = {"hits": 0, "title": "", "stream": "", "ext": "", "error": ""}
+    if net_reachable("hentaiocean.com"):
+        tinfo = await live_tube_stage()
+        step(tinfo["hits"] > 0 and bool(tinfo["stream"]),
+             "tube: live search -> video page -> stream URL",
+             f"{tinfo['title'][:30]!r} hits={tinfo['hits']} ext={tinfo['ext']} "
+             f"{tinfo['stream'][:48]} {tinfo['error']}".strip())
+    else:
+        skip("tube: live search -> video page -> stream URL",
+             "hentaiocean.com unreachable (offline run)")
     tube_url = (tinfo["stream"] and tinfo["title"]) and "https://hentaiocean.com/watch/mock" or "https://hentaiocean.com/watch/mock"
 
     # ---- 10. tube job: yt-dlp download (stand-in) -> 5 encodes -> upload ------
@@ -638,11 +674,45 @@ async def run() -> int:
          "/about shows engines and no credits/license block")
     _engines.reset_stats()
 
+    # ---- 20. anime-site catalogue: picker, ids, owner toggle --------------------
+    from autoanime.handlers import callbacks as _callbacks
+    from autoanime.services import anime_search as _anime_search
+
+    cb = MockCallbackQuery(data="animesources", from_user=user,
+                           message=MockMessage(93, MockChat(OWNER), text="sites"))
+    await _callbacks.callback_router(mock, cb)
+    picker_text = mock.edits[-1].get("text") if mock.edits else ""
+    picker_btns = mock.edits[-1]["reply_markup"].inline_keyboard if mock.edits else []
+    step("Anime sites" in str(picker_text)
+         and any("ansrt:" in (b.callback_data or "") for row in picker_btns for b in row),
+         "anime site picker opens with per-site toggle buttons")
+    before_sites = len(await _anime_search.user_site_keys(OWNER))
+    cb = MockCallbackQuery(data="ansrt:1:9anime", from_user=user,
+                           message=MockMessage(93, MockChat(OWNER), text="sites"))
+    await _callbacks.callback_router(mock, cb)
+    after_sites = len(await _anime_search.user_site_keys(OWNER))
+    step(after_sites == before_sites - 1,
+         f"anime site toggle changes the selection ({before_sites} -> {after_sites})")
+    cb = MockCallbackQuery(data="ansra", from_user=user,
+                           message=MockMessage(93, MockChat(OWNER), text="sites"))
+    await _callbacks.callback_router(mock, cb)
+    step(len(await _anime_search.user_site_keys(OWNER)) == before_sites,
+         "anime site picker resets to every site")
+    step(_anime_search.strip_provider_prefix("hianime", "hianime:hianime:slug-1") == "slug-1"
+         and _anime_search.normalize_id("hianime", "slug-1") == "hianime:slug-1",
+         "anime public ids carry exactly one provider namespace")
+    from anime_sources import arena_sites as _arena_sites
+    step(len(_arena_sites.SITES) >= 140 and len(_arena_sites.all_sites(adult=False)) < len(_arena_sites.SITES),
+         f"anime-site catalogue loaded ({len(_arena_sites.SITES)} sites)")
+
     # ---- summary --------------------------------------------------------------
     passed = sum(1 for ok, _, _ in RESULTS if ok)
     total = len(RESULTS)
     print("-" * 72)
-    print(f"E2E RESULT: {passed}/{total} checks passed")
+    print(f"E2E RESULT: {passed}/{total} checks passed"
+          + (f", {len(SKIPPED)} skipped (offline)" if SKIPPED else ""))
+    for name, detail in SKIPPED:
+        print(f"  SKIP: {name} — {detail}")
     print(f"mock calls: {len(mock.calls)} | messages: {len(mock.sent)} | copies: {len(mock.copied)}")
     shutil.rmtree(workdir, ignore_errors=True)
     return 0 if passed == total else 1

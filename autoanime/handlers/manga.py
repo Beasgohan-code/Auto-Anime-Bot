@@ -11,10 +11,12 @@ from autoanime import db as db_module
 from autoanime.handlers.common import gate, gate_callback, upsert_user
 from autoanime.handlers.state import MANGA_CACHE, PENDING, new_token, prune
 from autoanime.services import anime_search, manga as manga_service, tube as tube_service
+from autoanime.services import video as video_service
 from autoanime.services.jobs import Job, manager
 from autoanime.ui import cards
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT
 from autoanime.ui.send import LivePanel, answer_cb, edit_card, send_card
+from autoanime.ui.thinking import run_search, LiveBoard
 from autoanime.ui.templates import DIVIDER, pager_rows
 from autoanime.utils.formatting import escape, truncate
 from autoanime.utils.ranges import parse_range
@@ -69,6 +71,14 @@ async def search_and_show(client, message, query: str) -> None:
     if not await gate(client, message):
         return
     query = (query or "").strip()
+    from autoanime.services import ratelimit
+    ok, retry = ratelimit.allow(f"search:{getattr(message.from_user, 'id', 0)}")
+    if not ok:
+        await send_card(client, message.chat.id,
+                        cards.simple_card("⏳ Slow down",
+                                          f"Too many searches — try again in <b>{max(1, int(retry))}s</b>."),
+                        kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
+        return
     sources = manga_service.list_manga_sources()
     if not query:
         await send_card(
@@ -79,17 +89,26 @@ async def search_and_show(client, message, query: str) -> None:
         )
         return
     chat_id = message.chat.id
-    panel = LivePanel(
-        client, chat_id,
-        cards.simple_card("📚 Searching manhua",
-                          f"Searching <b>{len(sources)}</b> sources for <b>{escape(query)}</b>…"),
-    )
-    await panel.start()
-    results = await manga_service.search_manga(query)
+    # live grouped # / Title / Sites board (same as anime) as sources answer
+    entries = manga_service.list_manga_sources()
+    board = LiveBoard(query, total=len(entries))
+    adult_ids = {e["id"] for e in entries if e.get("adult")}
+
+    def progress_cb(sid: str, count: int, rows: list | None = None) -> None:
+        board.add([
+            (r.get("title"), r.get("source_name") or sid, sid in adult_ids)
+            for r in rows or []
+        ])
+        board.provider_done()
+
+    panel, results = await run_search(
+        client, chat_id, query,
+        manga_service.search_manga(query, progress_cb=progress_cb),
+        live_rows_fn=lambda: board)
     if not results:
         await panel.finish(
-            cards.simple_card("❌ No results",
-                              f"Nothing found for <b>{escape(query)}</b> on the loaded sources."),
+            cards.no_results_card(query, answered=board.answered_count(),
+                                  total=board.total),
             kb([btn("🏠 Home", "home", style=PRIMARY)]),
         )
         return
@@ -372,9 +391,13 @@ async def sources_cmd(client, message) -> None:
     mangas = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in manga_service.list_manga_sources(include_adult=config.MANGA_ADULT_SOURCES)]
     tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
+    videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
+              for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
+    anime_sites = anime_search.searchable_site_count()
     await send_card(client, message.chat.id,
-                    cards.sources_card(len(mangas), animes, mangas, tubes),
-                    kb([btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
+                    cards.sources_card(len(mangas), animes, mangas, tubes, videos, anime_sites),
+                    kb([btn("🌐 Anime Sites", "animesources", style=PRIMARY),
+                        btn("🏠 Home", "home", style=PRIMARY)]), reply_to=message.id)
 
 
 async def sources_callback(client, cb) -> None:
@@ -383,7 +406,11 @@ async def sources_callback(client, cb) -> None:
     mangas = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in manga_service.list_manga_sources(include_adult=config.MANGA_ADULT_SOURCES)]
     tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
+    videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
+              for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
+    anime_sites = anime_search.searchable_site_count()
     await edit_card(client, cb.message.chat.id, cb.message.id,
-                    cards.sources_card(len(mangas), animes, mangas, tubes),
-                    kb([btn("🏠 Home", "home", style=PRIMARY)]))
+                    cards.sources_card(len(mangas), animes, mangas, tubes, videos, anime_sites),
+                    kb([btn("🌐 Anime Sites", "animesources", style=PRIMARY),
+                        btn("🏠 Home", "home", style=PRIMARY)]))
     await answer_cb(cb)

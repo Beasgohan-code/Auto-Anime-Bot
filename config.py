@@ -45,7 +45,7 @@ def _ids(name: str) -> set[int]:
 # Branding
 # ============================================================================
 BOT_NAME = _get("BOT_NAME", "Auto Anime Bot")
-VERSION = _get("VERSION", "1.0.0")
+VERSION = _get("VERSION", "1.1.0")
 BOT_REPO = _get("BOT_REPO", "https://github.com/Beasgohan-code/Auto-Anime-Bot")
 MAIN_CHANNEL_URL = _get("MAIN_CHANNEL_URL", "https://t.me/")
 SUPPORT_URL = _get("SUPPORT_URL", "https://t.me/")
@@ -65,6 +65,7 @@ ADMINS = _ids("ADMINS") | ({OWNER_ID} if OWNER_ID else set())
 # ============================================================================
 MAIN_CHANNEL = _int("MAIN_CHANNEL", 0) or _int("TARGET_CHAT_ID", 0) or _int("CHANNEL_ID", 0)  # new episode cards
 LOG_CHANNEL = _int("LOG_CHANNEL", 0)            # process / encode logs
+SERVICE_LOG_CHANNEL = _int("SERVICE_LOG_CHANNEL", 0) or LOG_CHANNEL  # start/stop + restart notices
 BACKUP_CHANNEL = _int("BACKUP_CHANNEL", 0)      # button-upload file store
 CLOUD_CHANNEL = _int("CLOUD_CHANNEL", 0)        # samples + screenshots (optional)
 FORCESUB_CHANNEL = _int("FORCESUB_CHANNEL", 0)
@@ -96,10 +97,18 @@ ARIA2_SECRET = _get("ARIA2_SECRET", "")                     # aria2 --rpc-secret
 ARIA2_MAX_CONN = _int("ARIA2_MAX_CONN", 16)                # split connections for aria2
 DOWNLOAD_ENGINES = _get("DOWNLOAD_ENGINES", "")             # optional preferred order, e.g. "aria2_cli,http"
 FFMPEG_THREADS = _int("FFMPEG_THREADS", 0)      # 0 = ffmpeg decides
+ENCODE_CONCURRENCY = _int("ENCODE_CONCURRENCY", 2)  # qualities encoded in parallel (1 = sequential)
+UPLOAD_CONCURRENCY = _int("UPLOAD_CONCURRENCY", 2)  # quality files uploaded in parallel (1 = sequential)
 CRF_OFFSET = _int("CRF_OFFSET", 0)              # + raises CRF (smaller files)
 FFMPEG_PRESET = _get("FFMPEG_PRESET", "")        # empty = per-profile default
 ENCODE_TIMEOUT = _int("ENCODE_TIMEOUT", 3600 * 2)
 KEEP_SOURCE_AFTER_ENCODE = _bool("KEEP_SOURCE_AFTER_ENCODE", False)
+CLEANUP_WAIT_SECS = _int("CLEANUP_WAIT_SECS", 180)
+MIN_FREE_MB = _int("MIN_FREE_MB", 512)
+
+# Manga pipeline
+MANGA_MAX_PAGES = _int("MANGA_MAX_PAGES", 200)
+MANGA_MAX_PAGE_MB = _int("MANGA_MAX_PAGE_MB", 20)
 
 # Upload behaviour
 BUTTON_UPLOAD = _bool("BUTTON_UPLOAD", True)
@@ -136,6 +145,7 @@ ADMIN_URL = _get("ADMIN_URL", "")
 SESSION = _get("SESSION", "")                            # user session string (optional)
 TEST_MODE = _bool("TEST_MODE", False)                    # mock client, no bot token
 ENCODE_ENABLED = _bool("ENCODE", True)                   # ENCODE=False → upload source as-is
+ENCODE_MODE = _get("ENCODE_MODE", "owner").strip().lower()  # owner | all | off
 OG_UPLOAD = _bool("OG_UPLOAD", False)                     # also upload the original file
 SS_UPLOAD = _bool("SS_UPLOAD", False)                     # sample clip + screenshots in CLOUD_CHANNEL
 SEPARATE_CHANNEL_UPLOAD = _bool("SEPARATE_CHANNEL_UPLOAD", False)
@@ -175,9 +185,34 @@ LOG_LEVEL = _get("LOG_LEVEL", "INFO").upper()
 MAX_RESULTS = _int("MAX_RESULTS", 12)
 MANGA_SEARCH_TIMEOUT = _int("MANGA_SEARCH_TIMEOUT", 14)
 ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 30)
+# Arena anime-site catalogue (146 sites, extracted from an upstream
+# reference — see LICENSES/NOTICE).  ANIME_SITES pins the catalogue to a
+# subset of site keys; empty means "every enabled site".
+ANIME_SITES = [s.strip() for s in _get("ANIME_SITES", "").split(",") if s.strip()]
+ANIME_SEARCH_DEADLINE = _int("ANIME_SEARCH_DEADLINE", 12)   # seconds for the site fan-out
+ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
+ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
+SEARCH_RATE_LIMIT = _int("SEARCH_RATE_LIMIT", 8)  # per-user searches/minute (0 disables)
+ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
+ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
+SEARCH_RATE_LIMIT = _int("SEARCH_RATE_LIMIT", 8)  # per-user searches/minute (0 disables)
+ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
+ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
+SEARCH_RATE_LIMIT = _int("SEARCH_RATE_LIMIT", 8)  # per-user searches/minute (0 disables)
 MANGA_ADULT_SOURCES = _bool("MANGA_ADULT_SOURCES", False)
+ANIME_ADULT_SOURCES = _bool("ANIME_ADULT_SOURCES", False)   # adult arena anime sites
 TUBE_ENABLED = _bool("TUBE_ENABLED", True)                 # adult video-tube path (/tube)
+VIDEO_ADULT_SOURCES = _bool("VIDEO_ADULT_SOURCES", True)   # adult upstream video vendors (/video)
 TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube source
+
+# Premium (custom) emoji.  PREMIUM_EMOJI holds an explicit glyph → id map
+# (JSON or "glyph=id;glyph=id").  PREMIUM_EMOJI_SEED loads the curated
+# catalogue at startup and stores it in the database; it only pays off when
+# the bot owner has Telegram Premium (Bot API 9.4), otherwise Telegram
+# rejects the custom emoji and the bot falls back to the standard one.
+OWNER_ERROR_REPORTS = _bool("OWNER_ERROR_REPORTS", True)   # DM every failure to the owner
+PREMIUM_EMOJI = _get("PREMIUM_EMOJI", "")
+PREMIUM_EMOJI_SEED = _bool("PREMIUM_EMOJI_SEED", True)
 
 # /start images (random pick). Empty list = plain rich text card.
 START_IMAGES = [u.strip() for u in _get(
@@ -238,6 +273,22 @@ POSTER_BRAND_BOTTOM = BRAND_BOTTOM
 
 def is_admin(user_id: int | None) -> bool:
     return bool(user_id) and (user_id == OWNER_ID or user_id in ADMINS)
+
+
+# ============================================================================
+# Outbound proxies (optional)
+# ============================================================================
+# A comma-separated list of proxy URLs.  When one is set, the site scrapers
+# rotate through the list so a single IP is not hammered by one host.
+PROXIES = [p.strip() for p in _get("PROXIES", "").split(",") if p.strip()]
+
+
+def proxy_url() -> str | None:
+    """A random proxy from PROXIES (None when no proxy is configured)."""
+    if not PROXIES:
+        return None
+    import random
+    return random.choice(PROXIES)
 
 
 def missing_required() -> list[str]:

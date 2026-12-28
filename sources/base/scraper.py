@@ -1,4 +1,4 @@
-"""Shared sync HTTP helper for Manhua-Bot scrapers.
+"""Shared sync HTTP helper for the upstream scrapers.
 
 Uses a browser-impersonating ``curl_cffi`` session first (it passes most TLS
 fingerprint and Cloudflare challenges that plain ``requests`` fails on), then

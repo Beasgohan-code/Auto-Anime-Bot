@@ -13,7 +13,8 @@ from richgram import (
 )
 
 from config import BOT_NAME, VERSION, MAIN_CHANNEL_URL, SUPPORT_URL, QUALITIES
-from autoanime.utils.formatting import escape, progress_bar, truncate, human_size
+from autoanime.utils.formatting import (engine_bar, escape, progress_bar, truncate,
+                                        human_size)
 from autoanime.ui.keys import btn, kb, PRIMARY, SUCCESS, DANGER, DEFAULT, LINK
 from autoanime.ui.templates import DIVIDER, SMALL_DIVIDER
 
@@ -29,13 +30,31 @@ shell = _shell
 
 
 # ---------------------------------------------------------------- home / help
+def _poster_style_count() -> int:
+    """The REAL number of poster styles — never a hard-coded claim."""
+    try:
+        import dataset
+        return len(dataset.POSTERS)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def home_card(name: str, user_name: str, stats: dict) -> str:
+    sites = int(stats.get("anime_sites", 0) or 0)
+    qualities = len(QUALITIES)
+    styles = _poster_style_count()
+    # all segments are f-strings — a .format() on the concatenated atom
+    # re-scanned the ALREADY-substituted user name and crashed /start for
+    # anyone whose Telegram name contains '{' or '}'
     body = (
-        f"<p>Hey <b>{escape(user_name)}</b> 👋 — welcome to <b>{escape(name)}</b>.<br/>"
-        "Search anime, download manhua, grab <b>5 qualities</b> of every episode, "
-        "make posters, and auto-post new episodes.</p>"
+        f"<p>Hey <b>{escape(user_name)}</b> 👋 — welcome to <b>{escape(name)}</b>.</p>"
+        f"<blockquote expandable>Search anime across <b>{sites} sites</b>, download "
+        f"manhua as PDF/CBZ, grab <b>{qualities} qualities</b> of every episode, make "
+        f"posters in {styles} styles, and auto-post new episodes to your "
+        f"channel.</blockquote>"
         + rich_kv_table([
             ("🎬 Anime sources", str(stats.get("anime_sources", 0))),
+            ("🏙️ Anime sites", str(stats.get("anime_sites", 0))),
             ("📚 Manga sources", str(stats.get("manga_sources", 0))),
             ("🔞 Tube sources", str(stats.get("tube_sources", 0))),
             ("👥 Users", str(stats.get("users", 0))),
@@ -45,8 +64,8 @@ def home_card(name: str, user_name: str, stats: dict) -> str:
         + rich_details("✨ What can I do?", rich_list([
             "<b>Anime</b> — send any anime name or use /anime",
             "<b>Manhua</b> — /manga &lt;name&gt; (PDF / CBZ)",
-            "<b>Tube</b> — /tube &lt;name|url&gt; (yt-dlp + 5 qualities)",
-            "<b>Posters</b> — /poster &lt;name&gt; (14 styles)",
+            f"<b>Tube</b> — /tube &lt;name|url&gt; (yt-dlp + {qualities} qualities)",
+            f"<b>Posters</b> — /poster &lt;name&gt; ({styles} styles)",
             "<b>Schedule</b> — /ongoing (today's releases, IST)",
             "<b>Auto upload</b> — /track &lt;title&gt; or let the tracker work",
             "<b>Favorites &amp; ranges</b> — ❤ on a series, then download E1–E12 or all",
@@ -59,14 +78,15 @@ def home_buttons():
     return kb(
         [btn("🔍 Search Anime", "hint:anime", style=SUCCESS, raw=True),
          btn("📚 Search Manhua", "hint:manga", style=SUCCESS, raw=True)],
-        [btn("🔞 Hentai Tube", "hint:tube", style=SUCCESS, raw=True),
-         btn("🎨 Posters", "hint:poster", style=PRIMARY, raw=True)],
-        [btn("📅 Ongoing", "ongoing:0", style=PRIMARY, raw=True),
-         btn("🗓️ Schedule", "schedule:0", style=PRIMARY, raw=True)],
-        [btn("❤ Favorites", "favs:1", style=PRIMARY, raw=True),
-         btn("⚙️ Settings", "settings", style=PRIMARY, raw=True)],
-        [btn("📖 Help", "help", style=PRIMARY, raw=True),
-         btn("📢 Channel", url=MAIN_CHANNEL_URL, style=PRIMARY, raw=True)],
+        [btn("🌐 Anime Sites", "animesources", style=PRIMARY, raw=True),
+         btn("🔞 Hentai Tube", "hint:tube", style=SUCCESS, raw=True)],
+        [btn("🎨 Posters", "hint:poster", style=PRIMARY, raw=True),
+         btn("📅 Ongoing", "ongoing:0", style=PRIMARY, raw=True)],
+        [btn("🗓️ Schedule", "schedule:0", style=PRIMARY, raw=True),
+         btn("❤ Favorites", "favs:1", style=PRIMARY, raw=True)],
+        [btn("⚙️ Settings", "settings", style=PRIMARY, raw=True),
+         btn("📖 Help", "help", style=PRIMARY, raw=True)],
+        [btn("📢 Channel", url=MAIN_CHANNEL_URL, style=PRIMARY, raw=True)],
     )
 
 
@@ -88,14 +108,65 @@ def help_buttons():
 
 
 # ------------------------------------------------------------------ searching
-def search_header(query: str, count: int, providers: int) -> str:
+def no_results_card(query: str, answered: int = 0, total: int = 0) -> str:
+    """Honest no-results card: when many sources never answered the
+    failure is the network's, not the query's — say so."""
+    advice = "Try a shorter name, another spelling, or the original Japanese title."
+    if total and answered < total * 0.6:
+        advice = (f"Only {answered} of {total} sources answered — many were slow "
+                  f"or unreachable. Try again in a moment.")
+    return simple_card(
+        "❌ No results",
+        f"Nothing found for <b>{escape(query)}</b>.<br/>{advice}",
+    )
+
+
+def system_strip(system: dict | None) -> str:
+    """The ◈ SYSTEM CPU/RAM strip (shared by the encode engine and /stats)."""
+    if not system or system.get("cpu_percent") is None or system.get("mem_percent") is None:
+        return "<p>◈ SYSTEM n/a</p>"
+    cpu = system.get("cpu_percent")
+    mem = system.get("mem_percent")
+    level = ("🔥 PEAK ●●●" if cpu >= 85 else "●●○" if cpu >= 50 else "●○○")
+    mem_note = ""
+    if system.get("mem_total_gb"):
+        mem_note = f" ({system.get('mem_used_gb')}/{system['mem_total_gb']} GB)"
+    return (
+        f"<p>◈ SYSTEM {level}</p>"
+        f"<p>CPU [{engine_bar(cpu, 8)}] {float(cpu):.1f}%</p>"
+        f"<p>RAM [{engine_bar(mem, 8)}] {float(mem):.1f}%{escape(mem_note)}</p>"
+    )
+
+
+def search_header(query: str, count: int, providers: int, sites: int | None = None,
+                  top: list[dict] | None = None) -> str:
+    rows = [
+        ("🔎 Matches", str(count)),
+        ("🌐 Sources searched", str(providers)),
+    ]
+    if sites is not None:
+        rows.append(("🏙️ Anime sites", str(sites)))
+    top_block = ""
+    if top:
+        medals = ("🥇", "🥈", "🥉")
+        top_block = rich_table(
+            ["", "Title", "Source"],
+            [[medals[i], f"<b>{escape(str(r.get('title', '?'))[:48])}</b>",
+              escape(str(r.get("type") or r.get("provider") or "")) or "—"]
+             for i, r in enumerate(top[:3])])
+    if count <= 0:
+        body = (
+            f"<p>No matches for <b>“{escape(query)}”</b> across {providers} source(s).</p>"
+            + rich_kv_table(rows)
+            + rich_note("Try the original Japanese title, fewer words, "
+                        "or check the spelling.", expandable=False)
+        )
+        return _shell("🔍 Anime search", body)
     body = (
-        f"<p>Results for <b>“{escape(query)}”</b></p>"
-        + rich_kv_table([
-            ("🔎 Matches", str(count)),
-            ("🌐 Sources searched", str(providers)),
-        ])
-        + rich_note("Pick a title to see episodes.", expandable=False)
+        f"<p>Results for <b>“{escape(query)}”</b> — best matches first.</p>"
+        + rich_kv_table(rows)
+        + top_block
+        + rich_note("🥇🥈🥉 top matches · tap a title to see episodes.", expandable=False)
     )
     return _shell("🔍 Anime search", body)
 
@@ -145,6 +216,56 @@ def progress_card(*, title: str, episode: str, stage: str, percent: float,
     return _shell("⚙️ Processing", body)
 
 
+def encode_engine_card(*, title: str, task_id: str, elapsed: float,
+                       done: int, total: int, overall: float,
+                       rows: list[dict], enc_active: int = 0,
+                       up_active: int = 0, system: dict | None = None,
+                       tick: int = 0, done_word: str = "Encoded") -> str:
+    """The LIVE ENCODE ENGINE panel (owner mock): per-quality live table,
+    done/failed rows with sizes, parallel note and a SYSTEM strip."""
+    from autoanime.utils.formatting import engine_bar, fmt_elapsed, fmt_eta, sub_p
+    spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[max(0, int(tick)) % 10]
+    head = (
+        f"<p><b>⚡ LIVE ENCODE ENGINE</b> {spinner}<br/>"
+        f"<b>{escape(truncate(title, 70))}</b></p>"
+        f"<p>▸ Task <b>#{escape(str(task_id))}</b> • Elapsed "
+        f"<b>{fmt_elapsed(elapsed)}</b> • Done <b>{done}/{total}</b><br/>"
+        f"[{engine_bar(overall, 12)}] {overall:.0f}% • Parallel {enc_active}×Enc"
+        f" • ⚡{up_active}×Up</p>"
+    )
+    table_rows = []
+    for r in rows or []:
+        stage = str(r.get("stage", ""))
+        label = sub_p(r.get("label", ""))
+        if stage == "done":
+            table_rows.append((f"✅ <b>{escape(label)}</b>", done_word,
+                               human_size(r.get("size"))))
+        elif stage == "failed":
+            table_rows.append((f"✕ <b>{escape(label)}</b>", "Failed",
+                               escape(str(r.get("error", ""))[:60])))
+        elif stage in ("Enc", "Up"):
+            pct = float(r.get("percent") or 0.0)
+            detail = f"{stage} • {escape(str(r.get('speed') or '—'))}"
+            if r.get("speedup"):
+                detail += f" • {escape(str(r['speedup']))}"
+            bd, bt = r.get("bytes_done"), r.get("bytes_total")
+            if bd is not None and bt:
+                detail += f" • {human_size(bd)}/~{human_size(bt)}"
+            if stage == "Enc" and r.get("eta"):
+                detail += f" • ETA {escape(str(r['eta']))}"
+            table_rows.append((f"◐ <b>{escape(label)}</b>",
+                               f"{engine_bar(pct, 10)} {pct:.0f}%", detail))
+        else:  # waiting
+            table_rows.append((f"◌ <b>{escape(label)}</b>", "waiting", "—"))
+    sys_html = system_strip(system)
+    body = (
+        head
+        + rich_table(["Quality", "Progress", "Detail"], table_rows)
+        + sys_html
+    )
+    return _shell("⚡ Encode engine", body)
+
+
 def done_card(*, title: str, season: str, episode: str, files: list[dict],
               synopsis: str = "", ep_key: str = "", channel_url: str = MAIN_CHANNEL_URL,
               support_url: str = SUPPORT_URL, episode_label: str = "Episode") -> str:
@@ -171,26 +292,100 @@ def done_buttons(ep_key: str, available: list[int], channel_url: str = MAIN_CHAN
 
 
 # ------------------------------------------------------------- info / settings
+MAX_CARD_CHARS = 3600   # Telegram's classic-HTML limit is 4096 (premium-emoji
+                        # markup needs headroom on top)
+
+
+def _capped_list(items: list[str], budget: int) -> list[str]:
+    """Take as many items as fit into ``budget`` characters."""
+    out: list[str] = []
+    used = 0
+    for item in items:
+        cost = len(str(item)) + len("<li></li>")
+        if used + cost > budget:
+            break
+        out.append(str(item))
+        used += cost
+    return out
+
+
 def sources_card(manga_count: int, anime_names: list[str], manga_names: list[str],
-                 tube_names: list[str] | None = None) -> str:
+                 tube_names: list[str] | None = None,
+                 video_names: list[str] | None = None,
+                 anime_site_count: int | None = None) -> str:
+    """The /sources overview.
+
+    The 146 anime sites are counted here but not listed — they are picked in
+    the site picker (🌐 Anime Sites), which is where a long list belongs.
+    """
     tube_names = tube_names or []
+    video_names = video_names or []
     pairs = [
         ("🎬 Anime sources", f"<b>{len(anime_names)}</b>"),
         ("📚 Manga sources", f"<b>{manga_count}</b>"),
     ]
+    if anime_site_count is not None:
+        pairs.insert(1, ("🏙️ Anime sites", f"<b>{anime_site_count}</b>"))
+    if video_names:
+        pairs.append(("🎞️ Video sources", f"<b>{len(video_names)}</b>"))
     if tube_names:
         pairs.append(("🔞 Tube sources", f"<b>{len(tube_names)}</b>"))
-    body = (
-        rich_kv_table(pairs)
-        + rich_details(f"🎬 Anime sources ({len(anime_names)})",
-                       rich_list([escape(n) for n in anime_names]))
-        + rich_details(f"📚 Manga sources ({manga_count})",
-                       rich_list([escape(n) for n in manga_names[:60]]))
-    )
-    if tube_names:
-        body += rich_details(f"🔞 Tube sources ({len(tube_names)})",
-                             rich_list([escape(n) for n in tube_names]))
+    body = rich_kv_table(pairs)
+    sections = [
+        ("🎬 Anime sources", anime_names),
+        ("📚 Manga sources", manga_names),
+        ("🎞️ Video sources", video_names),
+        ("🔞 Tube sources", tube_names),
+    ]
+    for title, items in sections:
+        if not items:
+            continue
+        remaining = MAX_CARD_CHARS - len(body) - len(title) - 40
+        if remaining < 60:
+            break
+        chunk = _capped_list(items, remaining)
+        if not chunk:
+            break
+        hidden = len(items) - len(chunk)
+        if hidden > 0:
+            chunk = chunk + [f"… +{hidden} more"]
+        body += rich_details(f"{title} ({len(items)})",
+                             rich_list([escape(n) for n in chunk]))
     return _shell("🌐 Sources", body)
+
+
+def anime_sources_card(rows: list[dict], selected: set[str], page: int = 1,
+                       per_page: int = 12, total: int | None = None,
+                       selected_label: str = "✅ Selected",
+                       mark_on: str = "✅", mark_off: str = "▫️",
+                       stats_line: str = "") -> str:
+    """Anime-site picker (the vendored arena catalogue).
+
+    ``total`` is the number of sites the bot can search; it stays visible
+    even when it is zero, because "0 sites" is a real answer (the user
+    switched every site off).  ``selected`` holds the ids that carry the
+    ``mark_on`` glyph — the user's own picks for the public picker, the
+    enabled sites for the owner panel.
+    """
+    enabled = sum(1 for r in rows if r["id"] in selected)
+    start = max(0, (page - 1) * per_page)
+    visible = rows[start:start + per_page]
+    listing = []
+    for r in visible:
+        mark = mark_on if r["id"] in selected else mark_off
+        health = {"good": "🟢", "shaky": "🟡", "down": "🔴"}.get(r.get("health", ""), "⚪")
+        listing.append(f"{mark} {escape(r.get('label') or r.get('name') or r['id'])} {health}")
+    body = (
+        rich_kv_table([
+            ("🌐 Sites", f"<b>{total if total is not None else len(rows)}</b>"),
+            (selected_label, f"<b>{enabled}</b>"),
+        ])
+        + (rich_details(f"Page {page}", rich_list(listing)) if listing else "")
+        + rich_note("Tap a site below to include or exclude it — searches use every selected site.",
+                    expandable=False)
+        + (rich_note(escape(stats_line), expandable=False) if stats_line else "")
+    )
+    return _shell("🌐 Anime sites", body)
 
 
 def settings_card(title: str, pairs: list[tuple[str, str]], note: str | None = None) -> str:
@@ -200,8 +395,11 @@ def settings_card(title: str, pairs: list[tuple[str, str]], note: str | None = N
     return _shell(title, body)
 
 
-def stats_card(pairs: list[tuple[str, str]]) -> str:
-    return _shell("📊 Stats", rich_kv_table(pairs))
+def stats_card(pairs: list[tuple[str, str]], system: dict | None = None) -> str:
+    body = rich_kv_table(pairs)
+    if system:
+        body += DIVIDER + system_strip(system)
+    return _shell("📊 Stats", body)
 
 
 def schedule_card(day_label: str, items: list[tuple[str, str, str]]) -> str:
@@ -357,6 +555,30 @@ def prompt_card(title: str, body: str) -> str:
     return _shell(title, f"<p>{body}</p>" + rich_note("Send the text in this chat.", expandable=False))
 
 
+def status_line(ok: bool, text: str) -> str:
+    """One consistent status indicator row (🟢 / 🔴 + escaped text)."""
+    dot = "🟢" if ok else "🔴"
+    return f"<p>{dot} {escape(text)}</p>"
+
+
+def error_card(title: str, message: str, *, hint: str | None = None,
+               footer: str | None = None) -> str:
+    """The one consistent failure card: clear status, reason, next step."""
+    body = f"<p>{escape(message)}</p>"
+    if hint:
+        body += rich_note(escape(hint), expandable=False)
+    return _shell(f"❌ {escape(title)}", body, footer)
+
+
+def empty_state_card(title: str, what: str, hint: str | None = None,
+                     footer: str | None = None) -> str:
+    """The one consistent empty state: what is missing, how to fix it."""
+    body = f"<p>{escape(what)}</p>"
+    if hint:
+        body += rich_note(escape(hint), expandable=False)
+    return _shell(f"✦ {escape(title)}", body, footer)
+
+
 def simple_card(title: str, body: str, footer: str | None = None) -> str:
     return _shell(title, f"<p>{body}</p>", footer)
 
@@ -371,7 +593,8 @@ def favorites_card(items: list[dict], page: int = 1, per_page: int = 10) -> str:
     start = (page - 1) * per_page
     rows = []
     for it in items[start:start + per_page]:
-        rows.append([f"<b>{escape(it['title'])}</b>", escape(it["provider"])])
+        rows.append([f"<b>{escape(it['title'])}</b>",
+                     escape(it.get("source") or it["provider"])])
     body = (rich_kv_table(rows)
             + rich_note(f"Page {page}/{total_pages} • tap a title to open its episodes."))
     return _shell("❤ Favorites", body)

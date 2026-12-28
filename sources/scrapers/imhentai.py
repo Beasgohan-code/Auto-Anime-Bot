@@ -1,4 +1,4 @@
-# Manhua-Bot - ImHentai-style adult scraper (gallery listing)
+# Upstream reference - ImHentai-style adult scraper (gallery listing)
 
 from sources.base.scraper import Scraper
 from loguru import logger

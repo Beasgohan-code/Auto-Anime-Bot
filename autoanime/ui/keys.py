@@ -43,6 +43,22 @@ def auto_style(text: str) -> ButtonStyle:
     return PRIMARY
 
 
+def _icon_and_label(label: str) -> tuple[str, str | None]:
+    """The icon id for a button label + the label with that emoji removed.
+
+    Telegram renders the button icon *next to* the label text, so the
+    leading emoji must not stay in the label — that is how a button ends
+    up showing the emoji twice.  A bot without Telegram Premium cannot
+    send the icon at all; the classic retry in ``ui.send`` strips the icon
+    from the markup in that case.
+    """
+    try:
+        from autoanime.services.emoji import button_icon_and_label
+    except Exception:  # noqa: BLE001
+        return label, None
+    return button_icon_and_label(label)
+
+
 def btn(text: str, data: str | None = None, *, url: str | None = None,
         style: str | ButtonStyle | None = None, copy: str | None = None,
         raw: bool = False) -> InlineKeyboardButton:
@@ -50,6 +66,9 @@ def btn(text: str, data: str | None = None, *, url: str | None = None,
 
     raw=True keeps the label exactly as given (titles, synopses, user text).
     copy=...  makes the button copy text (Bot API 10.x).
+    When the label *starts* with a glyph that has a registered custom emoji,
+    that glyph becomes the button icon and is removed from the label — the
+    icon replaces it instead of rendering next to a second copy.
     """
     label = str(text) if raw else sc(text)
     st = _STYLES.get(style, style) if isinstance(style, str) else style
@@ -58,6 +77,9 @@ def btn(text: str, data: str | None = None, *, url: str | None = None,
     kw: dict = {}
     if st is not None:
         kw["style"] = st
+    label, icon = _icon_and_label(label)
+    if icon:
+        kw["icon_custom_emoji_id"] = icon
     if url:
         kw["url"] = url
         kw.setdefault("style", PRIMARY)

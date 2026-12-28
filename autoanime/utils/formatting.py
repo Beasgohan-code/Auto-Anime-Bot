@@ -136,3 +136,49 @@ def parse_episode_title(title: str) -> dict:
 def parse_quality_from_title(title: str) -> str:
     m = re.search(r"(2160|1080|720|480)\s*p?", str(title or ""), re.I)
     return f"{m.group(1)}p" if m else "auto"
+
+
+def fmt_elapsed(seconds: float | int | None) -> str:
+    """Compact elapsed time: 42s / 3m 22s / 1h 02m."""
+    try:
+        secs = max(0, int(seconds or 0))
+    except (TypeError, ValueError):
+        return "—"
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m {secs % 60:02d}s"
+    return f"{secs // 3600}h {(secs % 3600) // 60:02d}m"
+
+
+def fmt_eta(seconds: float | int | None) -> str:
+    """ETA in the engine-card style; None/invalid -> '—'."""
+    try:
+        secs = int(seconds) if seconds is not None else -1
+    except (TypeError, ValueError):
+        return "—"
+    if secs < 0:
+        return "—"
+    return fmt_elapsed(secs)
+
+
+def engine_bar(percent: float | int | None, width: int = 10) -> str:
+    """█/▒/░ bar — the LIVE ENCODE ENGINE style (▒ marks the partial cell)."""
+    try:
+        pct = max(0.0, min(100.0, float(percent or 0)))
+    except (TypeError, ValueError):
+        pct = 0.0
+    exact = pct / 100.0 * width
+    full = int(exact)
+    frac = exact - full
+    out = "█" * full
+    if full < width:
+        out += "▒" if frac >= 0.5 else "░"
+    out += "░" * (width - len(out))
+    return out
+
+
+def sub_p(label: str) -> str:
+    """480p -> 480ᴘ (subscript p), other labels untouched."""
+    import re as _re
+    return _re.sub(r"^(\d+)p$", r"\1ᴘ", str(label or ""))
