@@ -42,14 +42,15 @@ def _make_video(path, seconds=40):
     assert proc.returncode == 0
 
 
-def test_duration_fallback_parses_ffmpeg_stderr(tmp_path):
+def test_duration_fallback_parses_ffmpeg_stderr(tmp_path, monkeypatch):
     """ffprobe is optional — the ffmpeg-stderr fallback must keep working."""
     import config
 
     from autoanime.services.extras import _video_duration, media_info
     vid = tmp_path / "v.mp4"
     _make_video(vid, seconds=12)
-    # the sandbox has no ffprobe: media_info must come back empty…
+    # simulate a host without ffprobe: media_info must come back empty…
+    monkeypatch.setattr(config, "FFPROBE", "/nonexistent/ffprobe")
     assert media_info(vid)["duration"] == 0.0
     # …and the fallback must still recover the duration
     assert 10.0 <= _video_duration(vid) <= 14.0

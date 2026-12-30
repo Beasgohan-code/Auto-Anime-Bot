@@ -32,7 +32,7 @@ _BROADCAST_STOP: set[int] = set()
 
 
 def log_path() -> Path:
-    return Path(config.LOG_FILE) if config.LOG_FILE else Path(config.DATA_DIR) / "AutoAnimeBot.log"
+    return Path(config.LOG_FILE) if config.LOG_FILE else Path(config.DATA_DIR) / "AutoAnime.log"
 
 
 async def send_log_file(client, chat_id: int) -> bool:
@@ -564,7 +564,7 @@ async def engines_cmd(client, message) -> None:
 
 
 async def getlog_cmd(client, message) -> None:
-    """/getlog — send the bot log file plus recent job/queue status (AutoAnimeBot)."""
+    """/getlog — send the bot log file plus recent job/queue status (Auto Anime Bot)."""
     if not await _require_admin(client, message):
         return
     await send_log_file(client, message.chat.id)

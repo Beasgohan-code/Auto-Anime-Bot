@@ -499,11 +499,14 @@ def manga_chapters_header(title: str, source: str, count: int) -> str:
 
 
 # ------------------------------------------------------------------ tube cards
-def tube_search_header(query: str, count: int) -> str:
+def tube_search_header(query: str, count: int, sources: int | None = None) -> str:
+    pairs = [("🔎 Matches", str(count))]
+    if sources is not None:
+        pairs.append(("🌐 Tube sources", str(sources)))
     body = (
         f"<p>Tube results for <b>“{escape(query)}”</b></p>"
-        + rich_kv_table([("🔎 Matches", str(count))])
-        + rich_note("Pick a video, then choose a quality. Download runs through yt-dlp.")
+        + rich_kv_table(pairs)
+        + rich_note("Pick a video, then choose a quality. Every source is searched in parallel.")
     )
     return _shell("🔞 Tube search", body)
 

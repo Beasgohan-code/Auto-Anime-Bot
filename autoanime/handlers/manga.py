@@ -387,10 +387,11 @@ async def format_cmd(client, message) -> None:
 async def sources_cmd(client, message) -> None:
     if not await gate(client, message):
         return
-    animes = [name for _, name in anime_search.available_anime_sources()]
+    animes = [f"{sid} — {name}" for sid, name in anime_search.available_anime_sources()]
     mangas = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in manga_service.list_manga_sources(include_adult=config.MANGA_ADULT_SOURCES)]
-    tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
+    tubes = [f"{s['id']} — {s['name']} ({s['base_url'].split('//')[-1].strip('/')})"
+             for s in tube_service.list_tube_sources()]
     videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
     anime_sites = anime_search.searchable_site_count()
@@ -402,10 +403,11 @@ async def sources_cmd(client, message) -> None:
 
 async def sources_callback(client, cb) -> None:
     await gate_callback(client, cb)
-    animes = [name for _, name in anime_search.available_anime_sources()]
+    animes = [f"{sid} — {name}" for sid, name in anime_search.available_anime_sources()]
     mangas = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in manga_service.list_manga_sources(include_adult=config.MANGA_ADULT_SOURCES)]
-    tubes = [f"{s['id']} — {s['name']}" for s in tube_service.list_tube_sources()]
+    tubes = [f"{s['id']} — {s['name']} ({s['base_url'].split('//')[-1].strip('/')})"
+             for s in tube_service.list_tube_sources()]
     videos = [f"{s['id']} — {s['name']}" + (" 🔞" if s["adult"] else "")
               for s in video_service.list_video_sources(include_adult=config.VIDEO_ADULT_SOURCES)]
     anime_sites = anime_search.searchable_site_count()

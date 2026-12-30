@@ -1,6 +1,6 @@
-"""Episode extras: sample clip, screenshots, MediaInfo (AutoAnimeBot SS_UPLOAD).
+"""Episode extras: sample clip, screenshots, MediaInfo (Auto Anime Bot SS_UPLOAD).
 
-Ported feature set from kaif-00z/AutoAnimeBot (GPL-3.0) — screenshots +
+Ported feature set from the reference implementation (GPL-3.0) — screenshots +
 sample clip + MediaInfo caption, posted to CLOUD_CHANNEL and linked from the
 channel post as "Sample & Screenshots".
 """
@@ -77,7 +77,7 @@ def format_media_info(info: dict) -> str:
 
 
 def _video_duration(video: str | Path) -> float:
-    """Duration via ffprobe, with an ffmpeg-stderr fallback (AutoAnimeBot style)."""
+    """Duration via ffprobe, with an ffmpeg-stderr fallback (Auto Anime Bot style)."""
     duration = media_info(video).get("duration") or 0.0
     if duration > 0:
         return duration
@@ -97,7 +97,7 @@ def _video_duration(video: str | Path) -> float:
 
 
 def make_screenshots(video: str | Path, out_dir: str | Path, count: int = 10) -> list[str]:
-    """Grab `count` evenly spaced JPEG screenshots (AutoAnimeBot screenshot grid)."""
+    """Grab `count` evenly spaced JPEG screenshots (Auto Anime Bot screenshot grid)."""
     video, out_dir = Path(video), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     duration = _video_duration(video)

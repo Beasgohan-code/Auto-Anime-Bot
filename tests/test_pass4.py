@@ -890,14 +890,14 @@ def test_getlog_sends_log_file(monkeypatch, tmp_path, mock_client):
     async def run():
         await db.init()
         mock = mock_client
-        log_file = tmp_path / "AutoAnimeBot.log"
+        log_file = tmp_path / "AutoAnime.log"
         log_file.write_text("2026-01-01 INFO test log line\n")
         monkeypatch.setattr(config, "LOG_FILE", str(log_file))
         owner = MockUser(config.OWNER_ID, "Owner", "owner")
         msg = MockMessage(1, MockChat(owner.id), text="/getlog", from_user=owner)
         await admin.getlog_cmd(mock, msg)
         docs = [m for m in mock.find(owner.id) if m.kind == "document"]
-        assert docs and docs[-1].caption and "AutoAnimeBot.log" in docs[-1].caption
+        assert docs and docs[-1].caption and "AutoAnime.log" in docs[-1].caption
         assert "Log file" in mock.find(owner.id)[-1].text
 
     asyncio.run(run())

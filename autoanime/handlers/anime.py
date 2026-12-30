@@ -61,7 +61,7 @@ async def search_and_show(client, message, query: str) -> None:
     # live per-source board: every provider starts ⏳ and flips to
     # ✅ N hits / ❌ no results as it answers — the user watches the
     # search happen instead of a generic spinner — grouped # / Title / Sites
-    # table (Manhua-Bot tgui style) that fills in as sources answer
+    # table (reference UI tgui style) that fills in as sources answer
     sources = anime_search.available_anime_sources()
     names = {pid: name or pid for pid, name in sources}
     board = LiveBoard(query, total=len(sources))

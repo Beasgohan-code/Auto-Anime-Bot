@@ -148,7 +148,7 @@ def _extract_token(html: str) -> Optional[str]:
 
 
 # --------------------------------------------------------------------------
-#  KEY-LESS extraction (ported from abhinai2244/AniwatchTvdl — cantarellabots)
+#  KEY-LESS extraction (ported from the reference implementation — cantarellabots)
 #  Handles megacloud "e-1" embeds with NO external key repo: the client key
 #  comes from the embed page itself and string deobfuscation is an LCG +
 #  shuffle. This is the independent fallback when the whole key chain fails.

@@ -158,7 +158,7 @@ def _self_ping_snapshot() -> dict[str, Any]:
 
 
 def _self_ping_loop(stop_event: threading.Event, target: str, timeout: int) -> None:
-    request = Request(target, headers={"User-Agent": "AutoAnimeBot-KeepAlive/1.0"})
+    request = Request(target, headers={"User-Agent": "Auto Anime Bot-KeepAlive/1.0"})
     stop_event.wait(_self_ping_start_delay())
     while not stop_event.is_set():
         with _state_lock:

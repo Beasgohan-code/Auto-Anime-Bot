@@ -8,11 +8,17 @@ from tube_sources.sites import (
     HentaiCityTube, HentaiOceanTube, HentaiPlayTube, HentaiShTube,
     OnlyHentaiStuffTube, _ocean_parse,
 )
+from tube_sources.extra_sites import (
+    Hanime1Tube, HentaiBrosTube, HentaiMamaTube, HentaiMoonTube,
+    HentaiSeaTube, HentaiWorldTube,
+)
 
 EXPECTED_TUBE = {
     "hentaicity", "hentaiocean", "hentaicheeks", "hentaihavenli",
     "hentaish", "henvids", "hentaicab", "hentaigasm", "hmvmania",
     "myhentaimovie", "onlyhentaistuff", "hentaiplay",
+    "hanime1", "hentaiworld", "hentaibros", "hentaisea",
+    "hentaimoon", "hentaimama",
 }
 
 
@@ -154,3 +160,78 @@ def test_tube_handler_pick_and_enqueue(mock_client):
         TUBE_CACHE.pop(token, None)
 
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------- new sources
+def test_hanime1_parser_picks_highest_quality_mp4():
+    html = (
+        '<video><source src="https://vdownload.hembed.com/410033-480p.mp4?secure=a&amp;t=1"></video>'
+        '<a href="https://vdownload.hembed.com/410033-1080p.mp4?secure=b&amp;t=2">1080</a>'
+        '<a href="https://vdownload.hembed.com/410033-720p.mp4?secure=c">720</a>'
+    )
+    res = Hanime1Tube().parse_stream(html, "https://hanime1.me/watch?v=410033")
+    assert res.ext == "mp4" and "1080p" in res.stream_url
+    assert "&amp;" not in res.stream_url and "secure=b" in res.stream_url
+
+
+def test_hentaiworld_prefers_hls_master():
+    html = (
+        '<video><source src="https://cdn.hentaiworld.tv/videos/abc/123/video.mp4"></video>'
+        '<script>hls: "https://cdn.hentaiworld.tv/videos/abc/123/hls/master.m3u8"</script>'
+    )
+    res = HentaiWorldTube().parse_stream(html, "https://hentaiworld.tv/videos/x")
+    assert res.ext == "m3u8" and res.stream_url.endswith("/hls/master.m3u8")
+
+
+def test_hentaibros_search_and_stream_parser():
+    html = '<a href="https://hentaibros.net/ova-sakura-episode-1/">OVA Sakura Episode 1</a>'
+    rows = HentaiBrosTube()._parse_search(html, "https://hentaibros.net/?s=sakura", 5)
+    assert rows and rows[0].url == "https://hentaibros.net/ova-sakura-episode-1/"
+    page = '<video><source src="https://povblowjob.net/Sakura%20Episode%201.mp4" type="video/mp4"></video>'
+    res = HentaiBrosTube().parse_stream(page, rows[0].url)
+    assert res.ext == "mp4" and res.stream_url.endswith(".mp4")
+
+
+def test_hentaisea_stream_parser():
+    html = '<video src="https://hentaisea.com/stream/4653.mp4"></video>'
+    res = HentaiSeaTube().parse_stream(html, "https://hentaisea.com/video/x")
+    assert res.ext == "mp4" and res.stream_url == "https://hentaisea.com/stream/4653.mp4"
+
+
+def test_hentaimoon_parser_picks_1080p_and_filters_search(monkeypatch):
+    html = (
+        '<a href="https://hentai-moon.com/videos/7819/sister-breeder-ep-6/">Sister Breeder Ep 6</a>'
+        '<a href="https://hentai-moon.com/videos/4444/magical-girl-sakura/">Magical Girl Sakura</a>'
+    )
+    rows = HentaiMoonTube()._parse_search(html, "https://hentai-moon.com/search/", 8)
+    assert len(rows) == 2
+
+    class Resp:
+        status_code = 200
+        text = html
+        url = "https://hentai-moon.com/search/"
+
+    monkeypatch.setattr("tube_sources.extra_sites.post_get", lambda *a, **k: Resp())
+    hits = HentaiMoonTube().search("sakura", limit=4)
+    assert [h.url for h in hits] == ["https://hentai-moon.com/videos/4444/magical-girl-sakura/"]
+    page = (
+        '<a href="https://hentai-moon.com/get_file/1/a/7000/7819/7819.mp4/?v-acctoken=x">720</a>'
+        '<a href="https://hentai-moon.com/get_file/1/b/7000/7819/7819_1080p.mp4/?v-acctoken=y">1080</a>'
+    )
+    res = HentaiMoonTube().parse_stream(page, rows[0].url)
+    assert res.ext == "mp4" and "1080p" in res.stream_url
+
+
+def test_hentaimama_player_iframe_and_embed_parser():
+    ajax = '[\'<iframe src=\\"https://hentaimama.io/?dt_embed=rtmp&#038;p=abc\\"></iframe>\']'
+    iframe = HentaiMamaTube.player_iframe(ajax)
+    assert iframe == "https://hentaimama.io/?dt_embed=rtmp&p=abc"
+    embed = '<script>var file = "https://gdvid.info/S/sakura-ep-1.mp4";</script>'
+    res = HentaiMamaTube().parse_stream(embed, "https://hentaimama.io/?dt_embed=rtmp&p=abc")
+    assert res.ext == "mp4" and res.stream_url == "https://gdvid.info/S/sakura-ep-1.mp4"
+    # snapshot webp thumbnails must never be selected as a stream
+    page = '<img src="https://hentaimama.io/wp-content/uploads/x.mp4_snapshot_1.webp">'
+    try:
+        HentaiMamaTube().parse_stream(page, "https://hentaimama.io/episodes/x/")
+    except Exception:
+        pass

@@ -66,7 +66,7 @@ async def search_and_show(client, message, query: str) -> None:
     TUBE_CACHE[token] = {"query": query, "results": results[:60], "ts": time.time(), "selected": None}
     prune(TUBE_CACHE)
     await panel.finish(
-        cards.tube_search_header(query, len(results[:60])),
+        cards.tube_search_header(query, len(results[:60]), len(sources)),
         tube_result_buttons(token, results[:60], 1),
     )
 
@@ -117,7 +117,7 @@ async def cb_search_page(client, cb, token: str, page: str) -> None:
     entry["page"] = int(page)
     await edit_card(
         client, cb.message.chat.id, cb.message.id,
-        cards.tube_search_header(entry["query"], len(entry["results"])),
+        cards.tube_search_header(entry["query"], len(entry["results"]), len(tube_service.list_tube_sources())),
         tube_result_buttons(token, entry["results"], int(page)),
     )
     await answer_cb(cb)
@@ -152,7 +152,7 @@ async def cb_back(client, cb, token: str) -> None:
         return
     await edit_card(
         client, cb.message.chat.id, cb.message.id,
-        cards.tube_search_header(entry["query"], len(entry["results"])),
+        cards.tube_search_header(entry["query"], len(entry["results"]), len(tube_service.list_tube_sources())),
         tube_result_buttons(token, entry["results"], int(entry.get("page", 1))),
     )
     await answer_cb(cb)

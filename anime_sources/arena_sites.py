@@ -2042,7 +2042,7 @@ def _oppai_series(url: str) -> dict[str, Any] | None:
 
 # ------------------------------------------------------------------ registry
 # ---------------------------------------------------------- AnimeSalt (HiAnime-family app)
-# Pipeline ported from observed endpoints (AniwatchTvdl's scraper):
+# Pipeline ported from observed endpoints (the reference implementation's scraper):
 # /filter?keyword= -> watch page #wrapper[data-id] ->
 # /ajax/episode/list/{id} -> /ajax/server/list?servers={ep} ->
 # /ajax/server?get={link} -> embed -> megaplay resolve via deepen.

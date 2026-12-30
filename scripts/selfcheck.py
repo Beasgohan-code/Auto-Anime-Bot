@@ -315,7 +315,11 @@ async def main() -> int:
               ", ".join(f"{k}={'ok' if v[0] else 'off'}" for k, v in avail.items()))
         check("engine order: HLS -> ffmpeg first", _eng.order_for("https://x/master.m3u8")[0] == "ffmpeg_hls")
         check("engine order: direct -> aria2 first", _eng.order_for("https://x/ep.mp4")[:2] == ["aria2_rpc", "aria2_cli"])
-        check("engine order: page -> ytdlp first", _eng.order_for("https://x/watch/1", kind="tube_page")[0] == "ytdlp")
+        _page_order = _eng.order_for("https://x/watch/1", kind="tube_page")
+        check("engine order: yt-dlp always last",
+              _page_order[-1] == "ytdlp"
+              and _eng.order_for("https://x/master.m3u8")[-1] == "ytdlp"
+              and _eng.order_for("https://x/ep.mp4")[-1] == "ytdlp")
         check("engine order: sample skips aria2", "aria2_cli" not in _eng.order_for("https://x/ep.mp4", max_bytes=100))
         _eng.record("http", True)
         _eng.record("ytdlp", False, "probe")
@@ -335,7 +339,7 @@ async def main() -> int:
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
         check("LICENSES/NOTICE merged + linked once from README",
               notice.exists() and notice.stat().st_size > 60000 and readme.count("[LICENSES/NOTICE](LICENSES/NOTICE)") == 1
-              and not (Path(__file__).resolve().parents[1] / "LICENSES" / "AniwatchTvdl-LICENSE.txt").exists())
+              and not (Path(__file__).resolve().parents[1] / "LICENSES" / "the reference implementation-LICENSE.txt").exists())
     except Exception as exc:  # noqa: BLE001
         import traceback
         traceback.print_exc()
@@ -551,7 +555,7 @@ async def main() -> int:
               f"{len(rows)} queued job(s) in the database")
         await _db.db.drop_queued_job(jb.id)
 
-        # the x265 odd-height fix (upstream AutoAnimeBot 47caf18)
+        # the x265 odd-height fix (upstream Auto Anime Bot 47caf18)
         from autoanime.services.encoder import QUALITY_PROFILES, build_ffmpeg_cmd
         vf_lines = {name: build_ffmpeg_cmd("in", "out", p)[
             build_ffmpeg_cmd("in", "out", p).index("-vf") + 1]

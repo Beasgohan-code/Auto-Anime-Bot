@@ -1,2 +1,2 @@
 #@cantarellabots
-"""Anikoto + AnimeSalt clients (vendored from AniwatchTvdl, GPL-3.0)."""
+"""Anikoto + AnimeSalt clients (vendored from the reference implementation, GPL-3.0)."""

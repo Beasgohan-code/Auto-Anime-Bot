@@ -209,15 +209,20 @@ def is_hls(url: str) -> bool:
 
 
 def order_for(url: str, *, kind: str = "auto", max_bytes: int = 0) -> list[str]:
-    """Best engine order for this URL (before availability filtering)."""
+    """Best engine order for this URL (before availability filtering).
+
+    yt-dlp is intentionally LAST in every branch: direct engines are faster
+    and resume better, so yt-dlp is the universal fallback for pages and
+    hosts the dedicated engines cannot handle.
+    """
     if kind == "tube_page":
-        order = ["ytdlp", "you_get", "ffmpeg_hls", "curl_cffi", "http", "wget2", "axel", "aria2_rpc", "aria2_cli", "nm3u8dlre"]
+        order = ["you_get", "ffmpeg_hls", "curl_cffi", "http", "wget2", "axel", "aria2_rpc", "aria2_cli", "nm3u8dlre", "ytdlp"]
     elif is_hls(url):
-        order = ["ffmpeg_hls", "nm3u8dlre", "ytdlp", "you_get", "curl_cffi", "http", "wget2", "axel", "aria2_rpc", "aria2_cli"]
+        order = ["ffmpeg_hls", "nm3u8dlre", "you_get", "curl_cffi", "http", "wget2", "axel", "aria2_rpc", "aria2_cli", "ytdlp"]
     elif is_direct_media(url) or kind in ("anime", "direct", "tube"):
-        order = ["aria2_rpc", "aria2_cli", "curl_cffi", "http", "wget2", "axel", "you_get", "ytdlp", "ffmpeg_hls", "nm3u8dlre"]
+        order = ["aria2_rpc", "aria2_cli", "curl_cffi", "http", "wget2", "axel", "you_get", "ffmpeg_hls", "nm3u8dlre", "ytdlp"]
     else:
-        order = ["ytdlp", "you_get", "aria2_rpc", "aria2_cli", "curl_cffi", "http", "wget2", "axel", "ffmpeg_hls", "nm3u8dlre"]
+        order = ["you_get", "aria2_rpc", "aria2_cli", "curl_cffi", "http", "wget2", "axel", "ffmpeg_hls", "nm3u8dlre", "ytdlp"]
     if max_bytes:
         order = [e for e in order if e in _SAMPLE_OK]
     override = (config.DOWNLOAD_ENGINES or "").strip()
@@ -226,6 +231,9 @@ def order_for(url: str, *, kind: str = "auto", max_bytes: int = 0) -> list[str]:
         wanted = [e for e in wanted if e in ENGINE_LABELS]
         if wanted:
             order = wanted + [e for e in order if e not in wanted]
+    # absolute invariant: yt-dlp is always the final fallback
+    if "ytdlp" in order and order[-1] != "ytdlp":
+        order = [e for e in order if e != "ytdlp"] + ["ytdlp"]
     return order
 
 
@@ -765,18 +773,31 @@ def download(url: str, dest_dir: str | Path, filename: str, *, headers: dict | N
     tried: list[dict] = []
     for name in engines:
         fn = _ENGINES[name]
-        try:
-            res = fn(url, dest, headers or {}, progress_q, sample_secs, max_bytes, job_id=job_id)
-        except EngineUnavailable as exc:
-            log.debug("engine %s skipped: %s", name, exc)
-            tried.append({"engine": name, "ok": False, "skipped": str(exc)})
-            continue
-        except Exception as exc:  # noqa: BLE001
-            err = str(exc)[:300]
+        attempts = 2 if name in ("curl_cffi", "http") else 1
+        res = None
+        last_exc: Exception | None = None
+        for _attempt in range(attempts):
+            try:
+                res = fn(url, dest, headers or {}, progress_q, sample_secs, max_bytes, job_id=job_id)
+                last_exc = None
+                break
+            except EngineUnavailable as exc:
+                log.debug("engine %s skipped: %s", name, exc)
+                tried.append({"engine": name, "ok": False, "skipped": str(exc)})
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if _attempt + 1 < attempts:
+                    time.sleep(0.4)
+        if last_exc is not None:
+            err = str(last_exc)[:300]
             record(name, False, err)
             tried.append({"engine": name, "ok": False, "error": err})
             log.warning("engine %s failed for %s: %s", name, label or url[:80], err)
             continue
+        if res is None:
+            continue  # unavailable (already recorded in tried)
         path = res.get("path") or str(dest)
         if not Path(path).exists():
             err = "engine reported success but the file is missing"

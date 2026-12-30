@@ -1,5 +1,5 @@
 # ============================================================================
-#  Anikoto + AnimeSalt providers (ported from abhinai2244/AniwatchTvdl, GPL-3.0)
+#  Anikoto + AnimeSalt providers (ported from the reference implementation, GPL-3.0)
 # ============================================================================
 #  Both sites sit behind the megaplay player. The site clients and the
 #  megaplay resolver are vendored in ``cantarella/scraper/`` (base.py,

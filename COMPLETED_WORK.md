@@ -15,7 +15,7 @@ claim is in `MASTER_AUDIT.md` (fix details), `COMMAND_AUDIT.md`,
 | 7 | Full validation + this documentation set | (docs) | — | 306 / clean / 91 / 46 |
 
 Earlier work on this branch (pre-audit): premium-emoji system,
-tg-thinking live search, poster gallery, Manhua-Bot port, stream-CDN
+tg-thinking live search, poster gallery, reference UI port, stream-CDN
 header probing, owner-DM error reports — commits `ffd565a`…`90592db`
 (see `git log`).
 
@@ -47,7 +47,7 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
   top-3 as richgram table, shared system strip on /stats. Tests:
   `tests/test_ux_polish.py` (10).
 
-## Manhua-Bot search-status phase (owner direction)
+## reference UI search-status phase (owner direction)
 
 - `run_search` + `search_frame`: all search flows (anime/manhua/tube)
   now edit a plain "⋯ Searching ALL sources for: …" blockquote that
@@ -90,7 +90,7 @@ header probing, owner-DM error reports — commits `ffd565a`…`90592db`
 - The thinking card's live board is now the owner's mock made real: a
   grouped `# / Title / Sites` monospace table (ranked best-match first,
   multi-site lists with `+N`, `·18` adult badge) plus an
-  "N of M sites have answered" line — rendering via the Manhua-Bot
+  "N of M sites have answered" line — rendering via the reference UI
   `tgui` display-width-aware table renderer, ported to
   `autoanime/ui/tgui.py` (attribution in LICENSES/NOTICE). `progress_cb`
   now passes the raw rows `(pid, count, rows)`; LiveBoard groups/ranks

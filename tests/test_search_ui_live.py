@@ -1,4 +1,4 @@
-"""Live search UI (Manhua-Bot-style thinking, better: real per-source board).
+"""Live search UI (reference UI-style thinking, better: real per-source board).
 
 The thinking card must show the actual per-source progress as sources
 answer (✅ N hits / ❌ no results / ⏳ in flight) instead of only rotating
@@ -388,7 +388,7 @@ def test_live_board_dedupes_repeated_site_names():
     assert "AnimeHeaven, AnimeHeaven" not in rows[0][2]
 
 
-# ---------------------------------------------- Manhua-Bot style: no processing chrome
+# ---------------------------------------------- reference UI style: no processing chrome
 def test_search_frame_is_manhua_bot_minimal():
     from autoanime.ui.thinking import search_frame
 

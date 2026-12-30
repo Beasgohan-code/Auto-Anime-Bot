@@ -57,7 +57,7 @@ UPDATE_CHANNEL = _get("UPDATE_CHANNEL", MAIN_CHANNEL_URL)
 API_ID = _int("API_ID", 0)
 API_HASH = _get("API_HASH")
 BOT_TOKEN = _get("BOT_TOKEN")
-OWNER_ID = _int("OWNER_ID", 0) or _int("OWNER", 0)          # OWNER = AutoAnimeBot alias
+OWNER_ID = _int("OWNER_ID", 0) or _int("OWNER", 0)          # OWNER = Auto Anime Bot alias
 ADMINS = _ids("ADMINS") | ({OWNER_ID} if OWNER_ID else set())
 
 # ============================================================================
@@ -137,7 +137,7 @@ TRACK_SEASON = _int("TRACK_SEASON", 0)                   # 0 = detect from title
 SCHEDULE_IST_OFFSET = float(_get("SCHEDULE_IST_OFFSET", "5.5"))
 
 # ============================================================================
-# Reference-bot compatibility switches (AutoAnimeBot / AniwatchTvdl / Poster)
+# Reference-bot compatibility switches (Auto Anime Bot / the reference implementation / Poster)
 # ============================================================================
 # Env names are the ones the reference bots use; defaults keep pass-1 behaviour.
 BOT_USERNAME = _get("BOT_USERNAME", "").lstrip("@")      # deep-link buttons
@@ -153,19 +153,19 @@ LOG_ON_MAIN = _bool("LOG_ON_MAIN", False)                 # also post the encode
 SEND_SCHEDULE = _bool("SEND_SCHEDULE", False)             # daily 00:30 IST schedule post
 RESTART_EVERDAY = _bool("RESTART_EVERDAY", False)         # daily 02:01 IST restart
 DELETE_FILES_FROM_PMS = _bool("DELETE_FILES_FROM_PMS", False)
-CRF = _int("CRF", 0)                                     # AutoAnimeBot CRF name (0 = profile default)
+CRF = _int("CRF", 0)                                     # Auto Anime Bot CRF name (0 = profile default)
 PROGRESS_BAR = _get("PROGRESS_BAR", "")                  # "filled,empty" chars or template
 FSUB_LINK_EXPIRY = _int("FSUB_LINK_EXPIRY", 0)
 WATERMARK_KEY = _get("WATERMARK_KEY", "")                # invisible poster watermark (Anime-Poster-Bot)
 MAX_CHANNELS = _int("MAX_CHANNELS", 10)
 MAPPING_BATCH_MODE = _bool("MAPPING_BATCH_MODE", True)  # mapped channel: one card per job
 MAX_RANGE_EPISODES = _int("MAX_RANGE_EPISODES", 100)    # cap for "1-12" / "all" range jobs
-LOG_FILE = _get("LOG_FILE", "")                        # empty = DATA_DIR/AutoAnimeBot.log
+LOG_FILE = _get("LOG_FILE", "")                        # empty = DATA_DIR/AutoAnime.log
 SAMPLE_FROM_INSTANT = _bool("SAMPLE_FROM_INSTANT", False)
 # MongoDB names accepted for configuration parity (SQLite stays the store)
 MONGO_SRV = _get("MONGO_SRV", "") or _get("MONGO_URL", "")
 MONGO_NAME = _get("MONGO_NAME", "")
-# AutoAnimeBot: extra RSS feeds for 1080 / 720 / sd quality variants
+# Auto Anime Bot: extra RSS feeds for 1080 / 720 / sd quality variants
 RSS_FEEDS_EXTRA = [u.strip() for u in _get("RSS_FEEDS_EXTRA", "").split(",") if u.strip()]
 TARGET_CHAT_ID = _int("TARGET_CHAT_ID", 0)
 SET_INTERVAL = _int("SET_INTERVAL", 300)

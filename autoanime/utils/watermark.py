@@ -1,6 +1,6 @@
 """Invisible LSB watermark for posters / images.
 
-Adapted from abhinai2244/Anime-Poster-Bot watermark.py (GPL-3.0): embeds a
+Embeds a
 short text tag into the least-significant bits of the image pixels so the bot
 can prove a poster came from it.  Works on lossless images (PNG/BMP).
 

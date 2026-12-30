@@ -1128,6 +1128,7 @@ class JobManager:
                         source_file, out, prof,
                         title=f"{job.title} - Episode {job.episode}",
                         duration=duration, progress_cb=enc_cb, job_id=job.id,
+                        subtitles=(job.extra or {}).get("subtitles"),
                     ),
                 )
                 job.extra.setdefault("futures", []).append(future)
@@ -1388,7 +1389,7 @@ class JobManager:
         available_indices, uploaded_count, _up_done = await self._upload_qualities(
             job, ep_key, encoded, thumb, store_chat, use_session, panel, file_rows)
 
-        # ---- 3b. original (OG_UPLOAD, AutoAnimeBot) ----------------------------
+        # ---- 3b. original (OG_UPLOAD, Auto Anime Bot) ----------------------------
         extra_buttons: list[tuple[str, str]] = []
         if config.OG_UPLOAD:
             try:
@@ -1398,6 +1399,7 @@ class JobManager:
                 )[:1024]
                 og_res = await upload_media(
                     client, store_chat, og_path, og_caption, as_document=True,
+                    thumbnail=thumb,
                     disable_notification=(store_chat != job.chat_id),
                 )
                 og_msg = og_res["messages"][-1] if og_res.get("messages") else None
@@ -1466,7 +1468,7 @@ class JobManager:
 
         main_markup = channel_buttons
         if target and target.get("mapped") and config.MAPPING_BATCH_MODE:
-            # Batch mode: main channel card points at the mapped channel (AniwatchTvdl style).
+            # Batch mode: main channel card points at the mapped channel (the reference implementation style).
             dl_btn = btn("📥 Download", url=target["link"], style=SUCCESS, raw=True) if target.get("link") else None
             rows = []
             if dl_btn is not None:

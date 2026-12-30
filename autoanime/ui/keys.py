@@ -73,7 +73,7 @@ def btn(text: str, data: str | None = None, *, url: str | None = None,
     label = str(text) if raw else sc(text)
     st = _STYLES.get(style, style) if isinstance(style, str) else style
     if st is None and not url:
-        st = auto_style(text)          # AniwatchTvdl style: colour buttons by their label
+        st = auto_style(text)          # the reference implementation style: colour buttons by their label
     kw: dict = {}
     if st is not None:
         kw["style"] = st

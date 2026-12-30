@@ -41,7 +41,7 @@ def progress_bar(percent: float | int | None, width: int = 14) -> str:
     except (ValueError, TypeError):
         pct = 0.0
     filled_ch, empty_ch = "▰", "▱"
-    # PROGRESS_BAR env (AutoAnimeBot): "filled,empty" e.g. "█,░" or a template
+    # PROGRESS_BAR env (Auto Anime Bot): "filled,empty" e.g. "█,░" or a template
     # containing {bar} plus optional prefix/suffix.
     try:
         import config  # local import: config may not exist in tiny tools

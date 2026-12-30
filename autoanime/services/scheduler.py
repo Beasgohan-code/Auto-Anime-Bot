@@ -1,6 +1,6 @@
 """Daily scheduler: 00:30 IST schedule post + 02:01 IST everyday restart.
 
-Ported from kaif-00z/AutoAnimeBot (functions/schedule.py): SEND_SCHEDULE and
+Ported from the reference implementation (functions/schedule.py): SEND_SCHEDULE and
 RESTART_EVERDAY env switches.  Times are IST (SCHEDULE_IST_OFFSET, default
 +5:30).  The pure helpers (ist_now / next_run / due_actions) are unit-tested
 without sleeping or restarting anything.

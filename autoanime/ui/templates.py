@@ -99,7 +99,7 @@ def episode_caption(*, title: str, season: str | int, episode: str | int,
 
 def pager_rows(data_for, page: int, total_pages: int, *, jump: int = 10,
                jump_label: tuple[str, str] = ("⏪ -100", "+100 ⏩")) -> list[list]:
-    """Navigation rows with ±100 jumps (AniwatchTvdl parity).
+    """Navigation rows with ±100 jumps (the reference implementation parity).
 
     ``data_for(page)`` returns the callback data for a page number.  Every list
     uses 10 items per page, so a 10-page jump is 100 items.
@@ -125,7 +125,7 @@ def pager_rows(data_for, page: int, total_pages: int, *, jump: int = 10,
 
 
 def encode_deeplink(ep_key: str, qkey: str | int) -> str:
-    """Token for a t.me/<bot>?start=dl_<token> deep link (AniwatchTvdl style)."""
+    """Token for a t.me/<bot>?start=dl_<token> deep link (the reference implementation style)."""
     import base64
     raw = f"{ep_key}|{qkey}".encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -280,8 +280,13 @@ def search_result_buttons(token: str, results: list, page: int = 1, per_page: in
     rows = []
     for i, r in enumerate(results[start:start + per_page], start + 1):
         title = r.title if hasattr(r, "title") else r.get("title", "?")
+        src = r.get("source_name", "") if isinstance(r, dict) else getattr(r, "source", "")
+        count = r.get("source_count", 1) if isinstance(r, dict) else 1
+        badge = f" · +{count - 1} sites" if isinstance(count, int) and count > 1 else (
+            f" · {src}" if src else "")
         prefix = f"{medals.get(i, '')} " if i in medals else f"{i}. "
-        rows.append([btn(f"{prefix}{title}"[:56], f"ap:{token}:{i - 1}", style=PRIMARY, raw=True)])
+        label = f"{prefix}{title}{badge}"[:56]
+        rows.append([btn(label, f"ap:{token}:{i - 1}", style=PRIMARY, raw=True)])
     rows.extend(pager_rows(lambda p: f"as:{token}:{p}", page, total_pages))
     rows.append([btn("🌐 Anime sites", "ansrc:1", style=PRIMARY),
                  btn("🏠 Home", "home", style=DANGER)])

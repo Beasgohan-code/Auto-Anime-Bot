@@ -153,7 +153,7 @@ def search_frame(query: str, tick: int = 0, elapsed: float | None = None,
                  table_rows: list[tuple[int, str, str]] | None = None,
                  answered_line: str | None = None,
                  live_rows: list[tuple[str, str, str]] | None = None) -> str:
-    """One frame of the Manhua-Bot-style search status: a plain
+    """One frame of the reference UI-style search status: a plain
     ``⋯ Searching ALL sources for: …`` edit that fills in with the live
     results table — no processing-card chrome (no heading, no spinner
     phases, no thinking tag, no footer)."""
@@ -181,7 +181,7 @@ def search_frame(query: str, tick: int = 0, elapsed: float | None = None,
 
 async def run_search(client, chat_id: int, query: str, coro,
                      min_interval: float = 1.6, live_rows_fn=None):
-    """Run a search behind the Manhua-Bot-style status frame (no
+    """Run a search behind the reference UI-style status frame (no
     processing card).  Returns ``(panel, result)`` like
     :func:`run_processing`."""
     def frame(query_str, tick, elapsed, table_rows=None, answered_line=None,

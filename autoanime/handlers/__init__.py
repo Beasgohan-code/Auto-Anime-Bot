@@ -26,6 +26,7 @@ def _command_map():
         "search": manga.search_cmd,
         "dl": manga.dl_cmd,
         "sources": manga.sources_cmd,
+        "sites": manga.sources_cmd,
         "format": manga.format_cmd,
         "ongoing": ongoing.ongoing_cmd,
         "schedule": ongoing.ongoing_cmd,
@@ -42,9 +43,9 @@ def _command_map():
         "broadcast": admin.broadcast_cmd,
         "addadmin": admin.addadmin_cmd,
         "rmadmin": admin.rmadmin_cmd,
-        "add_admin": admin.addadmin_cmd,      # AniwatchTvdl alias
-        "rm_admin": admin.rmadmin_cmd,          # AniwatchTvdl alias
-        "getlog": admin.getlog_cmd,             # AutoAnimeBot admin panel
+        "add_admin": admin.addadmin_cmd,      # the reference implementation alias
+        "rm_admin": admin.rmadmin_cmd,          # the reference implementation alias
+        "getlog": admin.getlog_cmd,             # Auto Anime Bot admin panel
         "ban": admin.ban_cmd,
         "unban": admin.unban_cmd,
         "autodel": admin.autodel_cmd,

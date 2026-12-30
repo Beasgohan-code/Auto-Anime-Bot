@@ -608,7 +608,7 @@ async def run() -> int:
     POST_FLOW.pop(OWNER, None)
 
     # ---- 18. admin session guard + /getlog file ----------------------------------
-    log_file = Path(TMP) / "AutoAnimeBot.log"
+    log_file = Path(TMP) / "AutoAnime.log"
     log_file.write_text("2026-01-01 00:00:00 INFO e2e log line\n")
     old_cfg3 = {k: getattr(config, k) for k in ("SESSION", "API_ID", "API_HASH", "LOG_FILE",
                                                 "SEPARATE_CHANNEL_UPLOAD")}
@@ -629,7 +629,7 @@ async def run() -> int:
         msg = MockMessage(81, MockChat(OWNER), text="/getlog", from_user=user)
         await admin_handlers.getlog_cmd(mock, msg)
         docs = [m for m in mock.find(OWNER) if m.kind == "document"]
-        step(bool(docs) and "AutoAnimeBot.log" in (docs[-1].caption or ""), "/getlog sends the log file")
+        step(bool(docs) and "AutoAnime.log" in (docs[-1].caption or ""), "/getlog sends the log file")
     finally:
         for k, v in old_cfg3.items():
             setattr(config, k, v)

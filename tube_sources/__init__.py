@@ -22,6 +22,10 @@ from tube_sources.sites import (
     HentaiHavenLiTube, HentaiOceanTube, HentaiPlayTube, HentaiShTube,
     HenVidsTube, HMVmaniaTube, MyHentaiMovieTube, OnlyHentaiStuffTube,
 )
+from tube_sources.extra_sites import (
+    Hanime1Tube, HentaiBrosTube, HentaiMamaTube, HentaiMoonTube,
+    HentaiSeaTube, HentaiWorldTube,
+)
 
 log = logging.getLogger("tube_sources")
 
@@ -29,6 +33,8 @@ _CLASSES = [
     HentaiCityTube, HentaiOceanTube, HentaiCheeksTube, HentaiHavenLiTube,
     HentaiShTube, HenVidsTube, HentaiCabTube, HentaiGasmTube, HMVmaniaTube,
     MyHentaiMovieTube, OnlyHentaiStuffTube, HentaiPlayTube,
+    Hanime1Tube, HentaiWorldTube, HentaiBrosTube, HentaiSeaTube,
+    HentaiMoonTube, HentaiMamaTube,
 ]
 
 TUBE_SOURCES: dict[str, TubeSource] = {cls.id: cls() for cls in _CLASSES}

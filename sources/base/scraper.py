@@ -3,7 +3,7 @@
 Uses a browser-impersonating ``curl_cffi`` session first (it passes most TLS
 fingerprint and Cloudflare challenges that plain ``requests`` fails on), then
 falls back to ``requests`` / ``cloudscraper``.  This mirrors the fix used by
-AniwatchTvdl's ``base.py`` (``make_session(impersonate="chrome124")``).
+the reference implementation's ``base.py`` (``make_session(impersonate="chrome124")``).
 """
 
 from __future__ import annotations

@@ -47,7 +47,8 @@ EXPECTED_MANGA = {
     "sasangeyou",
     "tmomanhwa",
 }
-EXPECTED_ANIME = ["hianime", "anikoto", "animesalt", "animegg", "aniwave"]
+EXPECTED_ANIME = ["hianime", "anikoto", "animesalt", "animegg", "aniwave",
+                  "animeheaven"]
 
 # Sites extracted from the upstream reference catalogue (21 scraper families).
 ARENA_MANGA = {

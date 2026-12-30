@@ -3,36 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Search - Auto-Anime-Bot</title>
+<title>Search — Auto Anime Bot</title>
 <style>
-body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:#0b0f19;color:#e6edf3;padding:1.5rem}
-input{padding:.7rem 1rem;border-radius:10px;border:1px solid #1f2a44;background:#131a2b;color:#e6edf3;width:min(480px,90vw)}
-button{padding:.7rem 1.2rem;border:0;border-radius:10px;background:#5865f2;color:#fff;font-weight:600;cursor:pointer;margin-left:.4rem}
-.results{margin-top:1.5rem;display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
-.card{background:#131a2b;border:1px solid #1f2a44;border-radius:12px;padding:1rem}
+:root{--bg:#0b0f19;--card:#131a2b;--line:#1f2a44;--fg:#e6edf3;--muted:#9aa7bd;--accent:#5865f2}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);padding:1.5rem;max-width:1100px;margin:auto}
+h1{margin-top:0}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+input,select{padding:.7rem 1rem;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:.95rem}
+input{flex:1;min-width:220px}
+button{padding:.7rem 1.2rem;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+button.alt{background:#1f6feb}
+button:disabled{opacity:.5;cursor:wait}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:.25rem .7rem;font-size:.78rem;color:var(--muted);cursor:pointer}
+.chip.on{border-color:var(--accent);color:var(--fg)}
+.results{margin-top:1rem;display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem;transition:border-color .15s ease}
+.card:hover{border-color:#33456f}
+.card h3{margin:0 0 .4rem;font-size:1rem}
+.card p{margin:0;color:var(--muted);font-size:.82rem;line-height:1.45}
+.badge{display:inline-block;background:#1b2450;color:#b9c4ff;border-radius:999px;padding:.1rem .55rem;font-size:.72rem;margin-right:.3rem;margin-top:.35rem}
+.status{color:var(--muted);font-size:.85rem;margin-top:.6rem}
 </style>
 </head>
 <body>
 <h1>Search</h1>
-<div>
-  <input id="q" placeholder="Solo Leveling">
+<div class="row">
+  <input id="q" placeholder="Solo Leveling" autofocus>
+  <select id="source"><option value="all">All anime sources</option></select>
   <button onclick="run('anime')">Anime</button>
-  <button onclick="run('manga')" style="background:#1f6feb">Manga</button>
+  <button class="alt" onclick="run('manga')">Manga</button>
 </div>
+<div class="chips" id="chips"></div>
+<div id="status" class="status"></div>
 <div id="results" class="results"></div>
 <script>
+fetch('/api/health').then(r=>r.json()).then(d=>{
+  const sel=document.getElementById('source');
+  (d.anime_providers||[]).forEach(p=>{
+    const o=document.createElement('option');o.value=p.id;o.textContent=p.name;sel.appendChild(o);
+  });
+  const chips=document.getElementById('chips');
+  (d.anime_providers||[]).forEach(p=>{
+    const c=document.createElement('span');c.className='chip';c.textContent=p.name;
+    c.onclick=()=>{sel.value=p.id;document.querySelectorAll('.chip').forEach(x=>x.classList.remove('on'));c.classList.add('on');};
+    chips.appendChild(c);
+  });
+  const s=document.createElement('span');s.className='chip';s.textContent=(d.anime_site_count||0)+' anime sites';
+  chips.appendChild(s);
+});
 async function run(kind){
   const q=document.getElementById('q').value.trim();
   if(!q) return;
-  const r=await fetch('/api/search/'+kind+'?q='+encodeURIComponent(q));
-  const d=await r.json();
-  const box=document.getElementById('results');box.innerHTML='';
-  (d.results||[]).forEach(x=>{
-    const c=document.createElement('div');c.className='card';
-    c.innerHTML=`<h3>${x.title||'?'}</h3><p>${x.source||x.url||''}</p>`;
-    box.appendChild(c);
-  });
-  if(!(d.results||[]).length) box.innerHTML='<div class="card">No results.</div>';
+  const box=document.getElementById('results');const status=document.getElementById('status');
+  box.innerHTML='';status.textContent='Searching all sources…';
+  const src=document.getElementById('source').value;
+  const url='/api/search/'+kind+'?q='+encodeURIComponent(q)+(kind==='anime'?'&source='+encodeURIComponent(src):'');
+  try{
+    const r=await fetch(url);const d=await r.json();
+    status.textContent=(d.results||[]).length+' results';
+    (d.results||[]).forEach(x=>{
+      const c=document.createElement('div');c.className='card';
+      const badges=(x.sources&&x.sources.length?x.sources:[x.source_name||x.provider||x.source||'']).filter(Boolean);
+      c.innerHTML=`<h3>${x.title||'?'}</h3>`+
+        badges.slice(0,6).map(b=>`<span class="badge">${b}</span>`).join('')+
+        (x.source_count>1?`<p>Also on ${x.source_count} sources</p>`:'');
+      box.appendChild(c);
+    });
+    if(!(d.results||[]).length) box.innerHTML='<div class="card">No results — try a shorter title or the original Japanese name.</div>';
+  }catch(e){status.textContent='Search failed: '+e;}
 }
 </script>
 </body>

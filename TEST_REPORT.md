@@ -47,10 +47,10 @@ smoke suite, home-card fix) → `380` (database hardening) → **389**
 (live search board) → `399` (canonical site selection) → `431`
 (outbound URL/redirect hardening) → `446` (search cache + stats) → `449` (shared cache, manga parity) → `456` (recovery suite;
 recover() claim hardening) → `465` (grouped live results table,
-Manhua-Bot tgui renderer ported) → `474` (A5 diagnostics auth) → `481` (secret scrubbing in error reports) → `489` (per-user
+reference UI tgui renderer ported) → `474` (A5 diagnostics auth) → `481` (secret scrubbing in error reports) → `489` (per-user
 search rate limiting) → `494` (live-table corrections) →
 `505` (LIVE ENCODE ENGINE panel, parallel encodes) → `509`
-(parallel uploads, per-file session fallback) → `513` (Manhua-Bot-style
+(parallel uploads, per-file session fallback) → `513` (reference UI-style
 search status) → **523** (honest no-results, medal table, /stats system
 strip) at HEAD.
 

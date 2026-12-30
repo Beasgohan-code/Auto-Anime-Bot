@@ -381,15 +381,21 @@ def get_provider(provider_id: str) -> BaseProvider:
     if provider_id == "animegg":
         from anime_sources.animegg import AnimeGGSource
         return AnimeGGSource()
-    if provider_id in ("consumet", "aniwatchapi"):
-        from anime_sources.remote import RemoteSource
-        return RemoteSource(provider_id)
+    if provider_id == "animeheaven":
+        from anime_sources.site_providers import SITE_PROVIDERS
+        return SITE_PROVIDERS[provider_id]()
+    if provider_id == "consumet":
+        from anime_sources.remote import ConsumetSource
+        return ConsumetSource()
+    if provider_id == "aniwatchapi":
+        from anime_sources.remote import AniwatchApiSource
+        return AniwatchApiSource()
     raise SourceError(f"Unknown source provider: {provider_id}")
 
 
 # Sources available in the /manage source cycle (order matters).
 # Legacy sources ("animetsu", "aniwatch") are handled by the original scrapers.
-SOURCE_CYCLE = ["arena", "hianime", "anikoto", "animesalt", "allanime", "animegg", "aniwave", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch"]
+SOURCE_CYCLE = ["arena", "hianime", "anikoto", "animesalt", "animegg", "aniwave", "animeheaven", "allanime", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch"]
 
 SOURCE_NAMES = {
     "zangetsu": "🌀 Zangetsu",
@@ -406,6 +412,7 @@ SOURCE_NAMES = {
     "aniworld": "🌍 AniWorld",
     "animeworldind": "🇮🇳 AnimeWorld IN",
     "animegg": "🥚 AnimeGG",
+    "animeheaven": "⭐ AnimeHeaven",
     "consumet": "🛰️ Consumet",
     "aniwatchapi": "🛰️ Aniwatch API",
     "arena": "🌐 Anime Sites",
@@ -424,7 +431,7 @@ def is_provider_url(url: str) -> bool:
     return (
         u.startswith(("allanime://", "animepahe://", "consumet://", "aniwatchapi://", "zangetsu://",
                       "aniwave://", "animegg://", "aniworld://", "animeworldind://",
-                      "anikoto://", "animesalt://", "arena://"))
+                      "anikoto://", "animesalt://", "arena://", "animeheaven://"))
         or "hianime" in u
         or "aniwatchtv" in u
         or "zangetsu" in u

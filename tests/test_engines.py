@@ -92,7 +92,8 @@ def test_engine_order_by_source_kind(monkeypatch):
     direct = engines.order_for("https://cdn.example/ep.mp4")
     assert direct[:2] == ["aria2_rpc", "aria2_cli"] and "http" in direct and "curl_cffi" in direct
     page = engines.order_for("https://site.example/watch/123", kind="tube_page")
-    assert page[0] == "ytdlp"
+    assert page[-1] == "ytdlp", "yt-dlp is always the last fallback"
+    assert page[0] != "ytdlp"
     sample = engines.order_for("https://cdn.example/ep.mp4", max_bytes=1000)
     assert "aria2_cli" not in sample and "aria2_rpc" not in sample and "http" in sample
     monkeypatch.setattr(config, "DOWNLOAD_ENGINES", "http, aria2_cli")
@@ -469,3 +470,19 @@ def test_manage_card_and_start_help_mention_engines():
     from autoanime.handlers.start import HELP_COMMANDS
     assert "engines" in _command_map()
     assert any(c == "engines" for c, _ in HELP_COMMANDS)
+
+
+def test_ytdlp_is_last_in_every_order_branch():
+    urls = [
+        ("https://site.example/watch/123", "tube_page"),
+        ("https://cdn.example/master.m3u8", "auto"),
+        ("https://cdn.example/ep.mp4", "auto"),
+        ("https://site.example/page", "auto"),
+        ("https://cdn.example/ep.mp4", "anime"),
+    ]
+    for url, kind in urls:
+        order = engines.order_for(url, kind=kind)
+        assert order[-1] == "ytdlp", (url, kind, order)
+    # sample order also keeps yt-dlp last
+    sample = engines.order_for("https://cdn.example/ep.mp4", max_bytes=1000)
+    assert sample[-1] == "ytdlp"

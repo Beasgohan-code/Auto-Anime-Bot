@@ -29,11 +29,11 @@ log = logging.getLogger("autoanime")
 
 
 def _setup_log_file() -> None:
-    """Rotating log file for /getlog (AutoAnimeBot names it AutoAnimeBot.log)."""
+    """Rotating log file for /getlog (Auto Anime Bot names it AutoAnime.log)."""
     try:
         from logging.handlers import RotatingFileHandler
         from pathlib import Path
-        path = Path(config.LOG_FILE) if config.LOG_FILE else Path(config.DATA_DIR) / "AutoAnimeBot.log"
+        path = Path(config.LOG_FILE) if config.LOG_FILE else Path(config.DATA_DIR) / "AutoAnime.log"
         path.parent.mkdir(parents=True, exist_ok=True)
         handler = RotatingFileHandler(path, maxBytes=8 * 1024 * 1024, backupCount=2, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s",

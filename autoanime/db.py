@@ -386,7 +386,7 @@ class Database:
         """Find the mapped channel for an anime title.
 
         An entry matches when the stored key equals the title or is a long
-        enough part of it (the same rule AniwatchTvdl uses).
+        enough part of it (the same rule the reference implementation uses).
         """
         low = " ".join(str(title or "").lower().split())
         if not low:

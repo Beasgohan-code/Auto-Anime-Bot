@@ -1,4 +1,4 @@
-"""Force-subscription checks — multi-channel, DB backed (AniwatchTvdl parity).
+"""Force-subscription checks — multi-channel, DB backed (the reference implementation parity).
 
 Channels live in the ``fsub_channels`` table and are managed from the admin
 panel (/fsub, or the 📡 Force-Sub button in /manage).  A channel has a mode:

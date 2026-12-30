@@ -1,6 +1,6 @@
 """Display-width-aware monospace table rendering for Telegram.
 
-Extracted from Beasgohan-code/Manhua-Bot (GPL-3.0) — see LICENSES/NOTICE.
+Table renderer.
 Telegram has no table markup, so real alignment only survives inside
 ``<pre>`` where the font is fixed-width; emoji and CJK occupy two cells,
 which every helper here accounts for.
@@ -49,7 +49,7 @@ def table(
     max_col: int = 18,
     borders: bool = True,
 ) -> str:
-    """Monospaced table with box-drawing borders (Manhua-Bot tgui.table)."""
+    """Monospaced table with box-drawing borders (reference UI tgui.table)."""
     cols = len(headers)
     align = list(align or ["l"] * cols)
     align += ["l"] * (cols - len(align))

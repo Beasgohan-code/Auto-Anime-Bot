@@ -63,7 +63,7 @@ were kept; nothing was removed.
 - Classic-HTML fallback verified by `edit_card` returning False only after
   both rich and classic attempts fail (tests).
 
-## Live search board (Manhua-Bot-style, better)
+## Live search board (reference UI-style, better)
 
 The thinking card during anime/manhua searches no longer rotates generic
 status lines only — it renders a **real per-source progress board**:
@@ -101,9 +101,9 @@ into every thinking frame. Tests: `tests/test_search_ui_live.py` (9).
   button) now shows the live ◈ SYSTEM CPU/RAM strip via
   `keepalive._runtime_resources()`.
 
-## Manhua-Bot-style search status (no processing card)
+## reference UI-style search status (no processing card)
 
-Owner direction: search must look like Manhua-Bot — no ⚙ Processing
+Owner direction: search must look like reference UI — no ⚙ Processing
 chrome. All three search flows (anime, manhua, tube) now stream
 `search_frame` via `run_search`: a plain
 `⋯ Searching ALL sources for: <query>…` blockquote that fills in with
@@ -130,7 +130,7 @@ The per-source ⏳/✅ board was replaced (owner direction) by a grouped
 best-match first (match score, then site count), caps at 8 rows, shows
 up to 3 site names + `+N` extras per title and a `·18` badge for adult
 catalogue hits. Rendered with the display-width-aware monospace table
-from `autoanime/ui/tgui.py` (extracted from Manhua-Bot, GPL-3.0 —
+from `autoanime/ui/tgui.py` (extracted from reference UI, GPL-3.0 —
 emoji/CJK safe). An "N of M sites have answered" progress line sits
 above the table. `progress_cb(pid, count, rows)` now carries the rows.
 

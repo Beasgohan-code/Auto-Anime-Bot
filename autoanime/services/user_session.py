@@ -1,4 +1,4 @@
-"""Optional Telegram user session (Telethon) — AutoAnimeBot / AniwatchTvdl parity.
+"""Optional Telegram user session (Telethon) — Auto Anime Bot / the reference implementation parity.
 
 Used for things a bot account cannot do:
   * create a channel per anime and promote the bot there (separate anime channel)

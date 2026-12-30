@@ -227,7 +227,8 @@ def build_ffmpeg_cmd(input_path: str | Path, output_path: str | Path,
                      profile: QualityProfile, *,
                      crf_offset: int = 0, preset_override: str = "",
                      threads: int = 0, has_audio: bool = True,
-                     ffmpeg: str | None = None, title: str | None = None) -> list[str]:
+                     ffmpeg: str | None = None, title: str | None = None,
+                     subtitles: list[str] | None = None) -> list[str]:
     ffmpeg = ffmpeg or config.FFMPEG
     preset = preset_override or config.FFMPEG_PRESET or profile.preset
     crf = max(0, min(51, profile.crf + int(crf_offset)))
@@ -237,6 +238,11 @@ def build_ffmpeg_cmd(input_path: str | Path, output_path: str | Path,
            "-map", "0:v:0"]
     if has_audio:
         cmd += ["-map", "0:a:0?"]
+    subs = [str(x) for x in (subtitles or []) if x] if str(profile.ext).lower() == "mkv" else []
+    for i, sub in enumerate(subs, start=1):
+        cmd += ["-i", sub, "-map", f"{i}:0"]
+    if subs:
+        cmd += ["-c:s", "srt"]
     cmd += [
         "-vf", f"scale=-2:'trunc(min(ih,{profile.height})/2)*2'",
         "-c:v", profile.vcodec,
@@ -260,6 +266,57 @@ def build_ffmpeg_cmd(input_path: str | Path, output_path: str | Path,
         cmd += ["-metadata", f"title={title}"]
     cmd += ["-max_muxing_queue_size", "2048", str(output_path)]
     return cmd
+
+
+# ---------------------------------------------------------------------------
+# subtitles (softsubs into MKV)
+# ---------------------------------------------------------------------------
+def subtitle_input_args(subtitles: list[str] | None, ext: str) -> list[str]:
+    """FFmpeg input/mapping args for soft-subtitle muxing.
+
+    Only MKV supports soft subtitles here; MP4 output ignores them (burn-in
+    is intentionally not done).  Returns an empty list when there is nothing
+    to mux.
+    """
+    if not subtitles or str(ext).lower() != "mkv":
+        return []
+    args: list[str] = []
+    maps: list[str] = []
+    for i, sub in enumerate([s for s in subtitles if s], start=1):
+        args += ["-i", str(sub)]
+        maps += ["-map", f"{i}:0"]
+    if not maps:
+        return []
+    return args + ["-map", "0:v:0", "-map", "0:a:0?"] + maps + ["-c:s", "srt"]
+
+
+def mux_subtitles(video_path: str | Path, subtitles: list[str] | None,
+                  out_path: str | Path | None = None) -> dict:
+    """Remux a video with soft subtitles into MKV (stream copy, no re-encode).
+
+    Returns {"ok", "path", "error"}.  Never raises.
+    """
+    video_path = Path(video_path)
+    subs = [str(s) for s in (subtitles or []) if s and Path(s).exists()]
+    if not subs:
+        return {"ok": True, "path": str(video_path), "skipped": True}
+    out = Path(out_path) if out_path else video_path.with_name(video_path.stem + ".subbed.mkv")
+    ffmpeg = shutil.which(config.FFMPEG) or config.FFMPEG
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_path)]
+    for sub in subs:
+        cmd += ["-i", sub]
+    cmd += ["-map", "0:v:0", "-map", "0:a:0?"]
+    for i in range(1, len(subs) + 1):
+        cmd += ["-map", f"{i}:0"]
+    cmd += ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt", str(out)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        if proc.returncode != 0 or not out.exists() or out.stat().st_size < 1024:
+            return {"ok": False, "path": str(video_path),
+                    "error": (proc.stderr or "ffmpeg mux failed")[:300]}
+        return {"ok": True, "path": str(out)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "path": str(video_path), "error": str(exc)[:300]}
 
 
 # ---------------------------------------------------------------------------
@@ -320,7 +377,8 @@ def encode_video(input_path: str | Path, output_path: str | Path,
                  duration: float | None = None,
                  crf_offset: int | None = None,
                  progress_cb=None, timeout: int | None = None,
-                 job_id: str | None = None) -> dict:
+                 job_id: str | None = None,
+                 subtitles: list[str] | None = None) -> dict:
     """Encode one file. Returns {'ok', 'path', 'size', 'error'}.
 
     progress_cb(percent: float, speed: str) is called while encoding.
@@ -338,6 +396,7 @@ def encode_video(input_path: str | Path, output_path: str | Path,
     cmd = build_ffmpeg_cmd(
         input_path, output_path, profile,
         crf_offset=crf_offset, threads=config.FFMPEG_THREADS,
+        subtitles=subtitles,
         has_audio=meta.get("has_audio", True), ffmpeg=ffmpeg, title=title,
     )
     log.info("encode %s -> %s (%s)", input_path.name, output_path.name, profile.key)

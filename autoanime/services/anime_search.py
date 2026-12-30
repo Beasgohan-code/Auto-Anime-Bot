@@ -34,6 +34,7 @@ log = logging.getLogger("autoanime.anime")
 # its host answers and resolves 12 episodes / 4 streams again.
 ANIME_SOURCES = [
     "hianime", "anikoto", "animesalt", "animegg", "aniwave",
+    "animeheaven",
 ]
 
 # The vendored arena catalogue (146 sites) is exposed as ONE extra provider.
@@ -487,7 +488,14 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
     if not query:
         return []
     limit = limit or config.MAX_RESULTS
-    providers = [source] if source and source != "all" else [s for s, _ in available_anime_sources()]
+    # ``source`` may be one provider id, a comma-separated list of ids, or
+    # "all" (fan out over every registered provider + the arena catalogue).
+    all_providers = [s for s, _ in available_anime_sources()]
+    if source and source != "all":
+        wanted = [part.strip() for part in str(source).split(",") if part.strip()]
+        providers = [pid for pid in wanted if pid in all_providers] or [source]
+    else:
+        providers = all_providers
 
     async def tracked(pid: str):
         # site_keys are ARENA keys — legacy providers are searched unfiltered
@@ -524,6 +532,38 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
                 "site_key": r.get("site_key") or "",
                 "cover": r.get("cover") or "",
             })
+
+    # Cross-source grouping: the same show usually appears on many sites.
+    # Keep every hit (each site is a separate playable source) but attach the
+    # group's source list so the UI can show badges / "also on N sites".
+    groups: dict[str, list[dict]] = {}
+    for row in results:
+        groups.setdefault(_title_key(row["title"]), []).append(row)
+    for key, members in groups.items():
+        if len(members) < 2:
+            for row in members:
+                row.setdefault("sources", [{
+                    "provider": row["provider"],
+                    "source_name": row.get("source_name") or provider_display(row["provider"]),
+                    "id": row["id"],
+                }])
+                row["source_count"] = 1
+            continue
+        seen_src: set[tuple[str, str]] = set()
+        src_list = []
+        for row in members:
+            src_key = (row["provider"], row.get("source_name") or "")
+            if src_key in seen_src:
+                continue
+            seen_src.add(src_key)
+            src_list.append({
+                "provider": row["provider"],
+                "source_name": row.get("source_name") or provider_display(row["provider"]),
+                "id": row["id"],
+            })
+        for row in members:
+            row["sources"] = list(src_list)
+            row["source_count"] = len(src_list)
 
     # Best match first — the arena catalogue contributes many near-duplicates
     # and the legacy providers a handful, so ordering by relevance keeps the
