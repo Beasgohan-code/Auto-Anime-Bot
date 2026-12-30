@@ -4,9 +4,9 @@ Two families of providers live behind one interface:
 
 * the legacy in-process resolvers (``hianime``, ``anikoto``, ``animesalt``,
   ``animegg``, ``aniwave``) that speak the ``BaseProvider`` contract, and
-* the vendored **arena catalogue** (``anime_sources.arena_sites``) — 146 anime
-  sites extracted from an upstream reference (see ``LICENSES/NOTICE``) — exposed as a single extra
-  provider (``arena``) so the Telegram layer stays unchanged.
+* the **arena catalogue** (``anime_sources.arena_sites``) — a per-site
+  adapter registry with health tracking — exposed as one provider (``arena``)
+  plus optional dedicated per-site providers.
 
 Public ids are always ``<provider>:<source-id>`` — exactly one namespace.
 Older favourites were stored with the namespace applied twice
@@ -37,7 +37,15 @@ ANIME_SOURCES = [
     "animeheaven",
 ]
 
-# The vendored arena catalogue (146 sites) is exposed as ONE extra provider.
+# Registered but adult-gated: only searched when ANIME_ADULT_SOURCES is on.
+ADULT_ANIME_SOURCES = [
+    "hstream2", "h4free", "hverse", "hmamatv", "hgasm2",
+    "hanime1", "hentaiworld", "hentaibros", "hentaisea", "hentaimoon",
+    "hentaimama",
+]
+
+# The arena catalogue is exposed as ONE extra provider plus dedicated site
+# providers for the healthy sites that pass the full search -> resolve path.
 ARENA_PROVIDER = "arena"
 
 # Persisted setting names (owner toggles + per-user site selection).
@@ -154,7 +162,10 @@ def arena_site_labels() -> dict[str, str]:
 
 def available_anime_sources() -> list[tuple[str, str]]:
     out = []
-    for sid in ANIME_SOURCES:
+    active = list(ANIME_SOURCES)
+    if config.ANIME_ADULT_SOURCES:
+        active += ADULT_ANIME_SOURCES
+    for sid in active:
         name = SOURCE_NAMES.get(sid, sid.title())
         if " " in name and not name.split(" ", 1)[0].isascii():
             name = name.split(" ", 1)[1]
@@ -396,6 +407,56 @@ reset_search_stats = _searchcache.reset_search_stats
 search_stats_line = _searchcache.search_stats_line
 
 
+# ---------------------------------------------------------------------------
+# Circuit breaker + adaptive per-provider timeout
+# ---------------------------------------------------------------------------
+_BREAKER: dict[str, dict] = {}
+_BREAKER_THRESHOLD = 2
+_BREAKER_COOLDOWN = 60.0
+
+
+def reset_breakers() -> None:
+    _BREAKER.clear()
+
+
+def breaker_open(provider_id: str) -> bool:
+    st = _BREAKER.get(provider_id)
+    if not st or not st.get("down_until"):
+        return False
+    if _searchcache._now() >= st["down_until"]:
+        st["down_until"] = 0.0
+        st["fails"] = 0
+        return False
+    return True
+
+
+def _note_provider_result(provider_id: str, ok: bool) -> None:
+    if provider_id == ARENA_PROVIDER:
+        return
+    st = _BREAKER.setdefault(provider_id, {"fails": 0, "down_until": 0.0})
+    if ok:
+        st["fails"] = 0
+        st["down_until"] = 0.0
+    else:
+        st["fails"] = int(st.get("fails", 0)) + 1
+        if st["fails"] >= _BREAKER_THRESHOLD:
+            st["down_until"] = _searchcache._now() + _BREAKER_COOLDOWN
+
+
+def _provider_timeout(provider_id: str) -> float:
+    """Adaptive timeout: shrink for fast providers, grow a little for slow ones."""
+    base = float(config.ANIME_SEARCH_TIMEOUT)
+    row = _searchcache.search_stats().get(provider_id)
+    if not row or not row.get("last_ms"):
+        return base
+    last_s = row["last_ms"] / 1000.0
+    if last_s <= 1.0:
+        return max(2.0, base * 0.75)
+    if last_s >= base * 0.8:
+        return min(base * 1.5, base + 4.0)
+    return base
+
+
 async def _fetch_provider(provider_id: str, query: str,
                           site_keys: list[str] | None = None) -> tuple[list[dict], bool]:
     """Raw provider fetch -> (rows, ok).  ok=False on timeout/failure —
@@ -417,7 +478,7 @@ async def _fetch_provider(provider_id: str, query: str,
     try:
         rows = await asyncio.wait_for(
             asyncio.to_thread(search_provider, provider_id, query),
-            timeout=config.ANIME_SEARCH_TIMEOUT,
+            timeout=_provider_timeout(provider_id),
         )
         return rows, True
     except asyncio.TimeoutError:
@@ -438,10 +499,14 @@ async def _search_one(provider_id: str, query: str,
     if cached is not None:
         sc.note_stats(provider_id, cache_hit=True)
         return cached
+    if breaker_open(provider_id):
+        sc.note_stats(provider_id, hits=0, ok=False, ms=0.0)
+        return []
     started = sc._now()
     rows, ok = await _fetch_provider(provider_id, query, site_keys)
     if ok:
         sc.cache_put(key, rows)
+    _note_provider_result(provider_id, ok)
     sc.note_stats(provider_id, hits=len(rows), ok=ok, ms=sc._now() - started)
     return rows
 

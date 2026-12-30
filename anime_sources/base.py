@@ -1,18 +1,9 @@
 # ============================================================================
 #  AnimeDL — Multi-source anime engine (base types & registry)
 # ============================================================================
-#  Providers ported from actively-maintained open-source scrapers:
-#    • hianime    — hianime.at        (port of pystardust/ani-cli v5.1.5, GPL-3)
-#    • allanime   — api.allanime.day  (2026 scheme, taseen32138/allanime-api)
-#    • aniwave    — animewave.to family (port of Yuzono Anikoto/AniWave
-#                                       extractors via zangetsu-sources, Apache-2.0)
-#    • animegg    — animegg.org       (port of walterwhite-69/Anivexa-API)
-#    • gogo       — GogoAnime         (animdl extractor; 2026 fleet anitaku.pe)
-#    • animepahe  — animepahe.com     (Caylaunpredictable245/AnimePahe kwik flow)
-#    • remote     — self-hosted REST APIs (Consumet / Aniwatch-API), env-configured
-#
-#  All providers speak the same tiny interface so the Telegram layer can
-#  treat them uniformly.
+#  Every provider speaks the same tiny interface so the Telegram layer can
+#  treat them uniformly: search(query) -> [SearchResult], episodes(id) ->
+#  [Episode], resolve(url) -> ResolvedEpisode(streams=[...]).
 # ============================================================================
 
 import logging
@@ -381,7 +372,9 @@ def get_provider(provider_id: str) -> BaseProvider:
     if provider_id == "animegg":
         from anime_sources.animegg import AnimeGGSource
         return AnimeGGSource()
-    if provider_id == "animeheaven":
+    if provider_id in ("animeheaven", "hstream2", "h4free", "hverse", "hmamatv",
+                       "hgasm2", "hanime1", "hentaiworld", "hentaibros",
+                       "hentaisea", "hentaimoon", "hentaimama"):
         from anime_sources.site_providers import SITE_PROVIDERS
         return SITE_PROVIDERS[provider_id]()
     if provider_id == "consumet":
@@ -413,6 +406,17 @@ SOURCE_NAMES = {
     "animeworldind": "🇮🇳 AnimeWorld IN",
     "animegg": "🥚 AnimeGG",
     "animeheaven": "⭐ AnimeHeaven",
+    "hstream2": "🎬 HStream",
+    "h4free": "🌐 Hentai4Free",
+    "hverse": "🌊 HentaiVerse",
+    "hmamatv": "📺 HentaiMama TV",
+    "hgasm2": "🔴 HentaiGasm 2",
+    "hanime1": "🎬 Hanime1",
+    "hentaiworld": "🌍 HentaiWorld",
+    "hentaibros": "🔴 HentaiBros",
+    "hentaisea": "🌊 HentaiSea",
+    "hentaimoon": "🥚 HentaiMoon",
+    "hentaimama": "📺 HentaiMama",
     "consumet": "🛰️ Consumet",
     "aniwatchapi": "🛰️ Aniwatch API",
     "arena": "🌐 Anime Sites",
@@ -431,7 +435,10 @@ def is_provider_url(url: str) -> bool:
     return (
         u.startswith(("allanime://", "animepahe://", "consumet://", "aniwatchapi://", "zangetsu://",
                       "aniwave://", "animegg://", "aniworld://", "animeworldind://",
-                      "anikoto://", "animesalt://", "arena://", "animeheaven://"))
+                      "anikoto://", "animesalt://", "arena://", "animeheaven://",
+                      "hstream2://", "h4free://", "hverse://", "hmamatv://",
+                      "hgasm2://", "hanime1://", "hentaiworld://", "hentaibros://",
+                      "hentaisea://", "hentaimoon://", "hentaimama://"))
         or "hianime" in u
         or "aniwatchtv" in u
         or "zangetsu" in u

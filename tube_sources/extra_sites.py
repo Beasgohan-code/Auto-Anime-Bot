@@ -305,3 +305,150 @@ class HentaiMamaTube(TubeSource):
             return self._resolved(best, page_url=url, title=page_title(html),
                                   referer="https://hentaimama.io/", ext="mp4")
         return super().parse_stream(html, url)
+
+
+# ---------------------------------------------------------------------------
+# Hanime.moe — WordPress ?s=, /videos/<slug>, vimbed embed -> HLS master
+# ---------------------------------------------------------------------------
+class HanimeMoeTube(TubeSource):
+    id = "hanimemoe"
+    name = "Hanime.moe"
+    base_url = "https://hanime.moe/"
+    search_url = "https://hanime.moe/?s={q}"
+    search_re = r"https://hanime\.moe/videos/[a-z0-9-]+"
+    exclude_re = r"/(videos|series|search|genres?|tags?|wp-|feed|page)(/|\?|$)"
+
+    def _parse_search(self, html: str, page_url: str, limit: int) -> list[TubeResult]:
+        out, seen = [], set()
+        for url, text, poster in anchors(html, page_url):
+            m = re.match(r"(https://hanime\.moe/videos/[a-z0-9-]+)", url, re.I)
+            if not m:
+                continue
+            clean_url = m.group(1)
+            if clean_url in seen:
+                continue
+            seen.add(clean_url)
+            out.append(TubeResult(title=text if text and text != "Untitled" else clean_title(
+                clean_url.rsplit("/", 1)[-1].replace("-", " ")),
+                url=clean_url, source=self.id, source_name=self.name, poster=poster))
+            if len(out) >= limit:
+                break
+        return out
+
+    def parse_stream(self, html: str, url: str) -> ResolvedStream:
+        ifr = find_iframes(html, url)
+        for f in ifr:
+            if "vimbed" not in f and "embed" not in f:
+                continue
+            try:
+                emb = http_get(f, referer=url, timeout=25)
+            except Exception:  # noqa: BLE001
+                continue
+            h = _clean(emb.text)
+            m = re.search(r'(https?://[^"\'\s<>]+?\.m3u8[^"\'\s<>]*)', h)
+            if m:
+                return self._resolved(m.group(1), page_url=url, title=page_title(html),
+                                      referer="https://hanime.moe/", ext="m3u8")
+        return super().parse_stream(html, url)
+
+
+# ---------------------------------------------------------------------------
+# HentaiVideos.net — WordPress ?s=, root-slug episode page, direct mp4
+# ---------------------------------------------------------------------------
+class HentaiVideosTube(TubeSource):
+    id = "hentaivideos"
+    name = "HentaiVideos"
+    base_url = "https://hentaivideos.net/"
+    search_url = "https://hentaivideos.net/?s={q}"
+    search_re = r"https://hentaivideos\.net/[a-z0-9-]{6,}"
+    exclude_re = (r"/(wp-|feed|genre|genres|tag|tags|category|page|login|register|"
+                  r"dmca|contact|privacy|about|imp|frames)(/|\?|$)")
+    prefer = ("mp4", "m3u8")
+
+    def _parse_search(self, html: str, page_url: str, limit: int) -> list[TubeResult]:
+        out, seen = [], set()
+        for url, text, poster in anchors(html, page_url):
+            m = re.match(r"(https://hentaivideos\.net/[a-z0-9-]{6,})/?$", url, re.I)
+            if not m:
+                continue
+            tail = m.group(1).split("/", 3)[-1]
+            if re.search(self.exclude_re, "/" + tail + "/", re.I):
+                continue
+            clean_url = m.group(1)
+            if clean_url in seen or not text or text.lower() == "bookmark":
+                continue
+            seen.add(clean_url)
+            out.append(TubeResult(title=text, url=clean_url, source=self.id,
+                                  source_name=self.name, poster=poster))
+            if len(out) >= limit:
+                break
+        return out
+
+    def parse_stream(self, html: str, url: str) -> ResolvedStream:
+        media = find_media_urls(html)
+        chosen = pick_media(media, self.prefer)
+        if chosen:
+            return self._resolved(chosen, page_url=url, title=page_title(html),
+                                  referer="https://hentaivideos.net/",
+                                  ext="m3u8" if ".m3u8" in chosen.lower() else "mp4")
+        return super().parse_stream(html, url)
+
+
+# ---------------------------------------------------------------------------
+# HentaiStream.com — WordPress ?s= on tube host, /frames/ iframe -> direct mp4
+# ---------------------------------------------------------------------------
+class HentaiStreamTube(TubeSource):
+    id = "hentaistream"
+    name = "HentaiStream"
+    base_url = "https://tube.hentaistream.com/"
+    search_url = "https://tube.hentaistream.com/?s={q}"
+    search_re = r"https://tube\.hentaistream\.com/[a-z0-9-]{6,}"
+    exclude_re = (r"/(wp-|feed|genre|genres|tag|tags|category|page|login|register|"
+                  r"dmca|contact|privacy|about|frames|new|hentaidvd|hentai-news|"
+                  r"anime-porn-reviews|hentai-top-lists|porn-games|hentai-manga)(/|\?|$)")
+    prefer = ("mp4", "m3u8")
+
+    def _parse_search(self, html: str, page_url: str, limit: int) -> list[TubeResult]:
+        import urllib.parse as _up
+        q = (_up.parse_qs(_up.urlparse(page_url).query).get("s") or [""])[0].lower()
+        words = [w for w in re.split(r"[^a-z0-9]+", q) if len(w) > 2]
+        out, seen = [], set()
+        for url, text, poster in anchors(html, page_url):
+            m = re.match(r"(https://tube\.hentaistream\.com/[a-z0-9-]{6,})/?$", url, re.I)
+            if not m or not text or text.lower() == "bookmark":
+                continue
+            clean_url = m.group(1)
+            tail = clean_url.split("com/", 1)[-1]
+            if re.search(self.exclude_re, "/" + tail + "/", re.I):
+                continue
+            if words and not any(w in (clean_url + " " + text).lower() for w in words):
+                continue
+            if clean_url in seen:
+                continue
+            seen.add(clean_url)
+            out.append(TubeResult(title=text, url=clean_url, source=self.id,
+                                  source_name=self.name, poster=poster))
+            if len(out) >= limit:
+                break
+        return out
+
+    def parse_stream(self, html: str, url: str) -> ResolvedStream:
+        media = find_media_urls(html)
+        chosen = pick_media(media, self.prefer)
+        if chosen:
+            return self._resolved(chosen, page_url=url, title=page_title(html),
+                                  referer="https://tube.hentaistream.com/",
+                                  ext="m3u8" if ".m3u8" in chosen.lower() else "mp4")
+        for f in find_iframes(html, url):
+            if "/frames/" not in f:
+                continue
+            try:
+                emb = http_get(f, referer=url, timeout=25)
+            except Exception:  # noqa: BLE001
+                continue
+            chosen = pick_media(find_media_urls(emb.text), self.prefer)
+            if chosen:
+                return self._resolved(chosen, page_url=url, title=page_title(html),
+                                      referer="https://tube.hentaistream.com/",
+                                      ext="m3u8" if ".m3u8" in chosen.lower() else "mp4")
+        return super().parse_stream(html, url)

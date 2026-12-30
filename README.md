@@ -8,7 +8,7 @@ MKV), and uploads with thumbnails to Telegram channels or private chats.
 > **Architecture at a glance**
 >
 > - `anime_sources/` — in-process anime providers + a 146-site catalogue (`arena`)
-> - `tube_sources/` — 18 live adult tube site scrapers + generic extractor
+> - `tube_sources/` — 21 live adult tube site scrapers + generic extractor
 > - `sources/` — 131 manga/manhua scrapers (PDF / CBZ builder)
 > - `autoanime/` — Telegram handlers, UI cards, search, jobs, encoder, uploader
 > - `webapp/` — FastAPI dark web UI (`/`, `/search`, `/dashboard`, `/api/*`)
@@ -20,10 +20,12 @@ MKV), and uploads with thumbnails to Telegram channels or private chats.
 
 ### Anime search
 
-- **7 registered providers**: Hianime, Anikoto, AnimeSalt, AnimeGG, AniWave,
-  AnimeHeaven and the **Arena catalogue** (146 anime sites behind one
-  provider with per-site health, latency ranking and a 30-minute cooldown
-  for dead sites).
+- **18 registered providers** (7 active by default, 11 adult-gated behind
+  `ANIME_ADULT_SOURCES`): Hianime, Anikoto, AnimeSalt, AnimeGG, AniWave,
+  AnimeHeaven, HStream, Hentai4Free, HentaiVerse, HentaiMama TV, HentaiGasm 2,
+  Hanime1, HentaiWorld, HentaiBros, HentaiSea, HentaiMoon, HentaiMama and the
+  **Arena catalogue**. The catalogue keeps 146 site adapters registered, with
+  dead hosts pruned into `DISABLED_KEYS` after a full live sweep (7 active).
 - **Fan-out search**: every registered provider and the whole arena catalogue
   are queried in parallel with per-source timeouts. Failures are isolated, so
   one slow or dead site never breaks the search.
@@ -35,6 +37,9 @@ MKV), and uploads with thumbnails to Telegram channels or private chats.
 - **Caching**: shared TTL cache for search results and resolved streams;
   failed searches are never cached. Per-provider hit/time statistics are
   exposed to the UI and `/stats`.
+- **Circuit breaker + adaptive timeouts**: a provider that fails twice in a
+  row is skipped for a 60-second cooldown; per-provider timeouts shrink for
+  fast sources and grow for slow ones. `reset_breakers()` clears state.
 - **Site picker**: users choose which arena sites to search (🌐 Anime Sites);
   `/sources` (alias `/sites`) lists anime providers, arena site count, tube
   sources and manga sources.
@@ -51,7 +56,9 @@ MKV), and uploads with thumbnails to Telegram channels or private chats.
 | `animegg` | animegg.org | direct stream extraction |
 | `aniwave` | animewave family | shared AniWave codebase |
 | `animeheaven` | animeheaven.me | dedicated provider on the arena adapter |
-| `arena` | 146-site catalogue | one provider, per-site health |
+| `arena` | 146-site catalogue (7 active) | one provider, per-site health |
+| `hstream2`, `h4free`, `hverse`, `hmamatv`, `hgasm2` | arena adult sites | dedicated arena adapters, adult-gated |
+| `hanime1`, `hentaiworld`, `hentaibros`, `hentaisea`, `hentaimoon`, `hentaimama` | tube hosts | tube-backed providers, adult-gated |
 
 Other in-process providers on disk (AllAnime, AniWorld, AnimeWorld India,
 Zangetsu, GogoAnime, TokyoInsider, AnimePahe) stay disabled: live probes found
@@ -59,7 +66,7 @@ dead domains, Cloudflare walls, 0 results, or no playable streams (AllAnime
 requires a signed `aaReq` token). Optional self-hosted Consumet / Aniwatch-API
 adapters are enabled with `ANIMEDL_CONSUMET_URL` / `ANIMEDL_ANIWATCH_URL`.
 
-### Tube sources (18 live sites)
+### Tube sources (21 live sites)
 
 Every tube source resolves through plain HTTP / HTML / JSON parsing — no
 proof-of-work or anti-bot bypass is used.
@@ -84,6 +91,9 @@ proof-of-work or anti-bot bypass is used.
 | `hentaisea` | hentaisea.com | direct `/stream/<id>.mp4` |
 | `hentaimoon` | hentai-moon.com | direct `get_file` mp4 (1080p preferred) |
 | `hentaimama` | hentaimama.io | admin-ajax player → embed mp4 |
+| `hanimemoe` | hanime.moe | vimbed embed → HLS master |
+| `hentaivideos` | hentaivideos.net | direct mp4 (`cdn3.streamhentai.org`) |
+| `hentaistream` | tube.hentaistream.com | `/frames/` iframe → direct mp4 |
 
 Any URL without a site scraper falls back to the generic extractor
 (`/tube <url>`), which also handles direct mp4/m3u8 links.
@@ -156,6 +166,19 @@ win/fail statistics (`/engines` admin card).
   as parts. The file store and deep links (`t.me/<bot>?start=dl_<token>`)
   deliver stored qualities in private chat.
 
+### Upload self-test
+
+Live Telegram confirmation requires a bot token (`TELEGRAM_BOT_TOKEN` /
+`BOT_TOKEN`) and a target chat. Without them, run the offline pipeline check:
+
+```bash
+python3 scripts/upload_selftest.py
+```
+
+It drives `upload_media` against a mock client and verifies MP4-as-video,
+MKV-as-document, thumbnail attachment, auto-generated thumbnails and the
+oversize split path.
+
 ### Telegram UI
 
 - Rich cards via richgram with classic-HTML fallback; styled buttons via
@@ -218,8 +241,9 @@ Latest results in this environment:
 | `python -m pytest -q` | 533 passed |
 | `ruff check .` | All checks passed |
 | `scripts/selfcheck.py` | 91/91 passed |
-| `scripts/healthcheck.py --tube` | 18/18 tube sources healthy |
-| `scripts/healthcheck.py --anime` | 6 registered providers healthy; arena catalogue 57/151 sites healthy at last full sweep |
+| `scripts/healthcheck.py --tube` | 21/21 tube sources healthy |
+| `scripts/upload_selftest.py` | 4/4 mock upload checks pass (MP4 video, MKV document, auto thumbnail, split parts) |
+| `scripts/healthcheck.py --anime` | 6 default providers healthy; arena sweep: 7/146 active after pruning 139 dead/blocked hosts |
 
 ### Audit
 

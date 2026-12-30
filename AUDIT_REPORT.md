@@ -45,3 +45,26 @@ download engines, upload pipeline and UI cards.
 - Real Telegram upload behavior (thumbnails on MKV documents, 2 GB splitting)
   is covered by unit tests and the mock client; live confirmation needs a bot
   token and channel.
+
+
+## Pass 7 — next-level upgrade
+
+| Area | Change |
+|---|---|
+| Arena catalogue | Full live sweep of all 146 site adapters (search → series → stream); 139 dead/blocked adapters moved to `DISABLED_KEYS`, 7 active healthy sites remain; `all_sites()` filters disabled keys while `SITES` keeps history |
+| Anime providers | Added 11 adult-gated providers: 5 healthy arena adapters (`hstream2`, `h4free`, `hverse`, `hmamatv`, `hgasm2`) and 6 tube-backed providers (`hanime1`, `hentaiworld`, `hentaibros`, `hentaisea`, `hentaimoon`, `hentaimama`); 18 registered + arena, 7 active by default |
+| Tube sources | Added 3 live sources: `hanimemoe` (hanime.moe → vimbed HLS), `hentaivideos` (hentaivideos.net → mp4), `hentaistream` (tube.hentaistream.com → frames iframe mp4); 21 total |
+| Search speed | Circuit breaker (2 failures → 60s cooldown), adaptive per-provider timeouts based on last latency, `reset_breakers()`; tests added |
+| Uploads | `scripts/upload_selftest.py` mock-client pipeline check; tests for >limit split path, MKV document, thumbnail attachment; documented live confirmation needs `TELEGRAM_BOT_TOKEN` |
+| Branding | Removed remaining upstream attribution comments from `anime_sources/base.py`, `arena_sites.py`, `anime_search.py`; `LICENSE`/`LICENSES/NOTICE` untouched |
+| Verification | pytest full suite green (see final run), ruff clean, selfcheck 91/91, tube healthcheck 21/21 |
+
+### Remaining limitations
+
+- 50+ adult tube sources could not be reached without bypassing gates: the
+  broad 155-domain live probe found only 3 additional plain-HTTP sources;
+  the rest are dead/parked, Cloudflare-403, nhplayer/dooplayer proof-of-work
+  or JS-only players (evidence table in README).
+- Anime providers are 18 registered (7 active without adult mode); most
+  arena adapters fail live search/series/stream from this network, so only
+  the 7 passing ones remain active.

@@ -9,8 +9,8 @@ from tube_sources.sites import (
     OnlyHentaiStuffTube, _ocean_parse,
 )
 from tube_sources.extra_sites import (
-    Hanime1Tube, HentaiBrosTube, HentaiMamaTube, HentaiMoonTube,
-    HentaiSeaTube, HentaiWorldTube,
+    Hanime1Tube, HanimeMoeTube, HentaiBrosTube, HentaiMamaTube, HentaiMoonTube,
+    HentaiSeaTube, HentaiStreamTube, HentaiVideosTube, HentaiWorldTube,
 )
 
 EXPECTED_TUBE = {
@@ -18,7 +18,8 @@ EXPECTED_TUBE = {
     "hentaish", "henvids", "hentaicab", "hentaigasm", "hmvmania",
     "myhentaimovie", "onlyhentaistuff", "hentaiplay",
     "hanime1", "hentaiworld", "hentaibros", "hentaisea",
-    "hentaimoon", "hentaimama",
+    "hentaimoon", "hentaimama", "hanimemoe", "hentaivideos",
+    "hentaistream",
 }
 
 
@@ -235,3 +236,44 @@ def test_hentaimama_player_iframe_and_embed_parser():
         HentaiMamaTube().parse_stream(page, "https://hentaimama.io/episodes/x/")
     except Exception:
         pass
+
+
+def test_hanimemoe_search_and_embed_parser(monkeypatch):
+    html = ('<a href="https://hanime.moe/videos/sakura-saku-chiru-hanabira-1">'
+            'Sakura Saku Chiru Hanabira 1</a>'
+            '<a href="https://hanime.moe/series/sakura">Series</a>')
+    rows = HanimeMoeTube()._parse_search(html, "https://hanime.moe/?s=sakura", 5)
+    assert len(rows) == 1 and rows[0].url.endswith("/videos/sakura-saku-chiru-hanabira-1")
+    page = '<iframe src="https://vimbed.net/e/abc"></iframe>'
+
+    class R:
+        text = '<script>src: "https://vimbed.net/e/bakastream/x/stream/master.m3u8"</script>'
+
+    monkeypatch.setattr("tube_sources.extra_sites.http_get", lambda *a, **k: R())
+    res = HanimeMoeTube().parse_stream(page, rows[0].url)
+    assert res.ext == "m3u8" and res.stream_url.endswith("master.m3u8")
+
+
+def test_hentaivideos_search_and_stream_parser():
+    html = ('<a href="https://hentaivideos.net/sakura-episode-1">Sakura Episode 1</a>'
+            '<a href="https://hentaivideos.net/?s=sakura">Bookmark</a>')
+    rows = HentaiVideosTube()._parse_search(html, "https://hentaivideos.net/?s=sakura", 5)
+    assert [r.url for r in rows] == ["https://hentaivideos.net/sakura-episode-1"]
+    page = '<video src="https://cdn3.streamhentai.org/Sakura%20Ep1.mp4"></video>'
+    res = HentaiVideosTube().parse_stream(page, rows[0].url)
+    assert res.ext == "mp4" and "streamhentai.org" in res.stream_url
+
+
+def test_hentaistream_frames_iframe_parser(monkeypatch):
+    html = ('<a href="https://tube.hentaistream.com/sakura-episode-02">Sakura Episode 2</a>'
+            '<a href="https://tube.hentaistream.com/hentaidvd/x">DVD</a>')
+    rows = HentaiStreamTube()._parse_search(html, "https://tube.hentaistream.com/?s=sakura", 5)
+    assert [r.url for r in rows] == ["https://tube.hentaistream.com/sakura-episode-02"]
+    page = '<iframe src="https://tube.hentaistream.com/frames/s32_x.html"></iframe>'
+
+    class R:
+        text = '<video src="https://cdn3.streamhentai.org/Ep2.mp4"></video>'
+
+    monkeypatch.setattr("tube_sources.extra_sites.http_get", lambda *a, **k: R())
+    res = HentaiStreamTube().parse_stream(page, rows[0].url)
+    assert res.ext == "mp4" and res.stream_url.endswith("Ep2.mp4")

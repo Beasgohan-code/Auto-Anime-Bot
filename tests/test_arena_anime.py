@@ -273,10 +273,10 @@ def test_anime_site_picker_renders_and_toggles():
         # (adult policy applied) — not the full catalogue
         assert len(before) == anime_search.searchable_site_count()
 
-        cb2 = _cb("ansrt:1:9anime")
+        cb2 = _cb("ansrt:1:hianime")
         await callbacks.callback_router(client, cb2)
         after = await anime_search.user_site_keys(999)
-        assert "9anime" not in after
+        assert "hianime" not in after
         assert len(after) == len(before) - 1
 
         cb3 = _cb("ansra")
@@ -345,11 +345,17 @@ def test_owner_panel_lists_the_anime_sites():
 def test_arena_sites_are_listed_as_vendors():
     from autoanime.services import vendors
 
+    from anime_sources import arena_sites
+
     counts = vendors.vendor_counts(include_adult=True)
-    assert counts["anime_site"] >= 140
+    assert counts["anime_site"] == len(arena_sites.all_sites(adult=True))
+    assert counts["anime_site"] >= 5
     assert counts["anime"] >= 5
     rows = vendors.vendor_rows(include_adult=True)
-    assert any(r["kind"] == "anime_site" and r["id"] == "9anime" for r in rows)
+    active = {s.key for s in arena_sites.all_sites(adult=True)}
+    assert any(r["kind"] == "anime_site" and r["id"] in active for r in rows)
+    assert not any(r["kind"] == "anime_site" and r["id"] in arena_sites.DISABLED_KEYS
+                   for r in rows)
 
 
 def test_sources_card_stays_inside_the_telegram_limit():

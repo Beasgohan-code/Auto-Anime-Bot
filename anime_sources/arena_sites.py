@@ -1,6 +1,4 @@
-# Extracted from an upstream reference implementation (GPL-3.0 — see LICENSES/NOTICE).
-# (GPL-3.0) — the upstream project this bot's anime site registry came from.
-
+# Arena anime-site catalogue: per-site adapters with health tracking.
 """Real per-site scrapers for the anime + hanime downloader.
 
 Each site has its own adapter that knows how to:
@@ -2457,8 +2455,14 @@ SITES: dict[str, Site] = {s.key: s for s in [
 ]}
 
 
+# Keys disabled after the latest full live sweep (search -> series -> stream).
+# They stay in SITES for id/history compatibility but are excluded from the
+# active search universe and the site picker.
+DISABLED_KEYS: frozenset[str] = frozenset({'nosub', 'animeowl', 'animedao', 'animesuge', 'animepahech', 'hht', 'anidap', 'animesaturn', 'anitaku', 'ohentai', 'reanimese', 'hhavenco', 'justanime', 'animeland', 'hon', 'animefenix', 'animehub', 'aniflix', 'animesdrive', '9animehd', 'hshare', 'anidream', 'anilinkz', 'anikage', 'aniworld', 'hplay', 'masteranime', 'samehadaku', 'anitakuio', 'aniclover', 'hgasm', 'anitaku_to', 'watchanime_to', 'hcloud', 'animekage', 'enma', 'animeunity', 'anistream', 'animeflv_net', 'anikototvcom', 'animesaturn_tv', 'hanime', 'animesugecz', 'miruro', 'jkanimebz', 'animeflvio', 'animixplay', 'animeout', 'animefan', 'kaizoku', 'hking', 'h4you', 'animefreak', 'gogomeuk', 'hhaven', 'oploverz', 'animetake', 'watchanime', 'animex', 'hvn', 'hyes', 'animeonline', 'animesonlinebr', 'hx', 'animesonline', 'hplus', 'hsh', 'animego', 'animeidh', 'hanimered', 'henvids', 'aheaven', 'animez', 'hzilla', 'animeszone', 'animepaheng', 'hentaiok', 'animetv', 'animeworldonl', 'hmama', 'gogoanime3', 'animecix', 'animenexus', 'animeworld', 'animefox', 'hstream_tv', 'anikototv', 'mhmovie', 'aniwavecx', 'animefenix2', 'jjba', 'hpros', 'hcity', 'gotaku', 'hrose_net', 'aniv', 'aniwave', 'animefire', 'animevsub', 'kaa', 'hfoxtv', 'oppai', 'animesup', 'kaido', 'animekage2', 'animeflv', 'hocean', 'hianimero', 'aniwatch', 'hcab', '9anime', 'animeid', 'mirurotv', 'whentai', 'jkanime', 'animeyume', 'anoboy', 'anipm', 'voiranime', 'hmvmania', 'hcheeks', 'hpulse_net', 'hfreak', 'aniwavenl', 'hhaven_to', 'hbros', 'animeyt', 'whentai2', 'htv', 'zhentube', 'lunarx', '9animetv', 'hworld_com', 'reanime', 'animeultima', 'hworld', 'animekai', 'gogoanimehd', 'hsub'})
+
 def all_sites(adult: bool = True) -> list[Site]:
-    return [s for s in SITES.values() if adult or not s.adult]
+    return [s for s in SITES.values()
+            if s.key not in DISABLED_KEYS and (adult or not s.adult)]
 
 
 SEARCH_LANES = 6  # concurrent site searches (keeps the 512 MB Render host safe)
