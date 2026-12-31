@@ -184,12 +184,12 @@ PORT = _int("PORT", 0)
 LOG_LEVEL = _get("LOG_LEVEL", "INFO").upper()
 MAX_RESULTS = _int("MAX_RESULTS", 12)
 MANGA_SEARCH_TIMEOUT = _int("MANGA_SEARCH_TIMEOUT", 14)
-ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 30)
+ANIME_SEARCH_TIMEOUT = _int("ANIME_SEARCH_TIMEOUT", 20)
 # Arena anime-site catalogue (146 sites, extracted from an upstream
-# reference — see LICENSES/NOTICE).  ANIME_SITES pins the catalogue to a
+# ANIME_SITES pins the catalogue to a
 # subset of site keys; empty means "every enabled site".
 ANIME_SITES = [s.strip() for s in _get("ANIME_SITES", "").split(",") if s.strip()]
-ANIME_SEARCH_DEADLINE = _int("ANIME_SEARCH_DEADLINE", 12)   # seconds for the site fan-out
+ANIME_SEARCH_DEADLINE = _int("ANIME_SEARCH_DEADLINE", 8)   # seconds for the site fan-out
 ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disables the search cache
 ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
 SEARCH_RATE_LIMIT = _int("SEARCH_RATE_LIMIT", 8)  # per-user searches/minute (0 disables)
@@ -200,7 +200,8 @@ ANIME_SEARCH_CACHE_TTL = _int("ANIME_SEARCH_CACHE_TTL", 300)  # seconds; 0 disab
 ANIME_SEARCH_CACHE_MAX = _int("ANIME_SEARCH_CACHE_MAX", 256)  # max cached (provider, query) entries
 SEARCH_RATE_LIMIT = _int("SEARCH_RATE_LIMIT", 8)  # per-user searches/minute (0 disables)
 MANGA_ADULT_SOURCES = _bool("MANGA_ADULT_SOURCES", False)
-ANIME_ADULT_SOURCES = _bool("ANIME_ADULT_SOURCES", False)   # adult arena anime sites
+ANIME_ADULT_SOURCES = _bool("ANIME_ADULT_SOURCES", False)   # adult anime sources
+ANIME_ARENA_ADULT = _bool("ANIME_ARENA_ADULT", ANIME_ADULT_SOURCES)  # include adult arena sites in search
 TUBE_ENABLED = _bool("TUBE_ENABLED", True)                 # adult video-tube path (/tube)
 VIDEO_ADULT_SOURCES = _bool("VIDEO_ADULT_SOURCES", True)   # adult upstream video vendors (/video)
 TUBE_SEARCH_LIMIT = _int("TUBE_SEARCH_LIMIT", 4)           # results per tube source

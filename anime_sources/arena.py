@@ -1,9 +1,9 @@
 # ============================================================================
 #  AnimeDL — Arena site adapter
 #  --------------------------------------------------------------------------
-#  The upstream reference ships a catalogue of 146 anime sites (96 SFW
-#  + 50 adult) with per-site search / series / stream adapters, health
-#  tracking and parallel search.  Those modules live in this package as
+#  The catalogue contains 146 anime site adapters (SFW + adult) with
+#  per-site search / series / stream adapters, health tracking and parallel
+#  search.  Those modules live in this package as
 #  ``anime_sources.arena_sites`` (catalogue) and ``anime_sources.arena_extractors``
 #  (embed-player extraction).
 #
@@ -44,7 +44,7 @@ PROVIDER_NAME = "Anime Sites"
 def _deadline() -> float:
     try:
         import config
-        return float(config.ANIME_SEARCH_DEADLINE)
+        return max(12.0, float(config.ANIME_SEARCH_DEADLINE))
     except Exception:  # noqa: BLE001
         return 12.0
 

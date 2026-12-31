@@ -2458,14 +2458,14 @@ SITES: dict[str, Site] = {s.key: s for s in [
 # Keys disabled after the latest full live sweep (search -> series -> stream).
 # They stay in SITES for id/history compatibility but are excluded from the
 # active search universe and the site picker.
-DISABLED_KEYS: frozenset[str] = frozenset({'nosub', 'animeowl', 'animedao', 'animesuge', 'animepahech', 'hht', 'anidap', 'animesaturn', 'anitaku', 'ohentai', 'reanimese', 'hhavenco', 'justanime', 'animeland', 'hon', 'animefenix', 'animehub', 'aniflix', 'animesdrive', '9animehd', 'hshare', 'anidream', 'anilinkz', 'anikage', 'aniworld', 'hplay', 'masteranime', 'samehadaku', 'anitakuio', 'aniclover', 'hgasm', 'anitaku_to', 'watchanime_to', 'hcloud', 'animekage', 'enma', 'animeunity', 'anistream', 'animeflv_net', 'anikototvcom', 'animesaturn_tv', 'hanime', 'animesugecz', 'miruro', 'jkanimebz', 'animeflvio', 'animixplay', 'animeout', 'animefan', 'kaizoku', 'hking', 'h4you', 'animefreak', 'gogomeuk', 'hhaven', 'oploverz', 'animetake', 'watchanime', 'animex', 'hvn', 'hyes', 'animeonline', 'animesonlinebr', 'hx', 'animesonline', 'hplus', 'hsh', 'animego', 'animeidh', 'hanimered', 'henvids', 'aheaven', 'animez', 'hzilla', 'animeszone', 'animepaheng', 'hentaiok', 'animetv', 'animeworldonl', 'hmama', 'gogoanime3', 'animecix', 'animenexus', 'animeworld', 'animefox', 'hstream_tv', 'anikototv', 'mhmovie', 'aniwavecx', 'animefenix2', 'jjba', 'hpros', 'hcity', 'gotaku', 'hrose_net', 'aniv', 'aniwave', 'animefire', 'animevsub', 'kaa', 'hfoxtv', 'oppai', 'animesup', 'kaido', 'animekage2', 'animeflv', 'hocean', 'hianimero', 'aniwatch', 'hcab', '9anime', 'animeid', 'mirurotv', 'whentai', 'jkanime', 'animeyume', 'anoboy', 'anipm', 'voiranime', 'hmvmania', 'hcheeks', 'hpulse_net', 'hfreak', 'aniwavenl', 'hhaven_to', 'hbros', 'animeyt', 'whentai2', 'htv', 'zhentube', 'lunarx', '9animetv', 'hworld_com', 'reanime', 'animeultima', 'hworld', 'animekai', 'gogoanimehd', 'hsub'})
+DISABLED_KEYS: frozenset[str] = frozenset({'aniwave', 'animefan', 'animeyume', 'hx', 'animeonline', 'animedao', 'animesaturn_tv', 'gogoanimehd', 'masteranime', 'animefox', 'aniwatch', 'animetv', 'hvn', 'anitaku_to', 'animeunity', 'anilinkz', 'animefreak', 'voiranime', 'animeyt', 'animeflv_net', 'animehub', 'anitaku', 'hon', '9animetv', 'animeflv', 'animesonline', 'hstream_tv', 'animeflvio', 'kaido'})
 
 def all_sites(adult: bool = True) -> list[Site]:
     return [s for s in SITES.values()
             if s.key not in DISABLED_KEYS and (adult or not s.adult)]
 
 
-SEARCH_LANES = 6  # concurrent site searches (keeps the 512 MB Render host safe)
+SEARCH_LANES = 96  # bounded concurrency across the whole searchable catalogue
 HEALTH_COOLDOWN = 1800  # seconds a site that failed is skipped before trying again
 _fails: dict[str, int] = {}
 _down_at: dict[str, float] = {}
@@ -2636,8 +2636,11 @@ async def search_all(query: str, adult: bool = False, progress=None,
         sites = [s for s in sites if s.key in wanted]
         if not sites:
             return []
-    active = [s for s in sites if not is_down(s.key)] or sites
-    active.sort(key=lambda s: (_latency.get(s.key, 3.0),
+    # Search EVERY searchable site each time (down sites go last, not skipped):
+    # stream-health is tracked separately and must not hide searchable sites.
+    active = list(sites)
+    active.sort(key=lambda s: (is_down(s.key),
+                               _latency.get(s.key, 3.0),
                                PRIORITY.index(s.key) if s.key in PRIORITY else len(PRIORITY)))
     gate = asyncio.Semaphore(SEARCH_LANES)
     out, seen = [], set()
@@ -2647,7 +2650,7 @@ async def search_all(query: str, adult: bool = False, progress=None,
         nonlocal done
         async with gate:
             try:
-                rows = await asyncio.wait_for(asyncio.to_thread(_search_and_mark, site, query), timeout=8.0)
+                rows = await asyncio.wait_for(asyncio.to_thread(_search_and_mark, site, query), timeout=5.0)
             except Exception:
                 rows = []
             done += 1

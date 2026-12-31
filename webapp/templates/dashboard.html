@@ -42,7 +42,7 @@ async function load(){
   for(const [k,v] of Object.entries(d.engines)){const tr=document.createElement('tr');tr.innerHTML=`<td>${k}</td><td class="${v[0]?'ok':'off'}">${v[0]?'ready':'off'}</td><td>${v[1]}</td>`;av.appendChild(tr);}
   const c=document.querySelector('#counts tbody');
   c.innerHTML=`<tr><td>Anime providers</td><td>${d.anime_sources.length}</td></tr>`+
-    `<tr><td>Anime sites</td><td>${d.anime_site_count||0}</td></tr>`+
+    `<tr><td>Anime sites searched</td><td>${d.anime_site_count||0} / ${d.anime_site_registered||0}</td></tr>`+
     `<tr><td>Manga sources</td><td>${d.manga_count}</td></tr>`+
     `<tr><td>Tube sources</td><td>${d.tube_count}</td></tr>`;
   document.getElementById('providers').textContent='Providers: '+(d.anime_sources||[]).join(', ');

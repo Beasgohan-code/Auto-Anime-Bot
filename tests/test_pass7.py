@@ -125,3 +125,48 @@ def test_upload_split_path_uses_documents(monkeypatch, tmp_path):
     assert res["parts"] == 2
     assert [c[0] for c in calls] == ["doc", "doc"]
     assert all(c[1]["thumb"] == str(thumb) for c in calls)
+
+
+def test_arena_search_covers_all_searchable_sites(monkeypatch):
+    from anime_sources import arena_sites
+
+    assert len(arena_sites.all_sites(adult=True)) >= 100
+    assert len(arena_sites.all_sites(adult=False)) >= 60
+    attempted = []
+
+    class FakeSite:
+        def __init__(self, key):
+            self.key = key
+            self.name = key
+            self.adult = False
+            self.domains = ()
+            self.search = lambda q: []
+
+    def fake_all_sites(adult=True):
+        return [FakeSite(f"s{i}") for i in range(12)]
+
+    def fake_search_and_mark(site, query):
+        attempted.append(site.key)
+        return []
+
+    async def fake_to_thread(fn, *a, **k):
+        return fn(*a, **k)
+
+    monkeypatch.setattr(arena_sites, "all_sites", fake_all_sites)
+    monkeypatch.setattr(arena_sites, "_search_and_mark", fake_search_and_mark)
+    monkeypatch.setattr(arena_sites.asyncio, "to_thread", fake_to_thread)
+    monkeypatch.setattr(arena_sites, "is_down", lambda k: True)
+    rows = _run(arena_sites.search_all("q", deadline=5))
+    assert rows == []
+    assert sorted(attempted) == sorted(f"s{i}" for i in range(12))
+
+
+def test_searchable_count_exposes_coverage(monkeypatch):
+    from anime_sources import arena_sites
+    from autoanime.services import anime_search as svc
+
+    monkeypatch.setattr(svc.config, "ANIME_ADULT_SOURCES", False)
+    monkeypatch.setattr(svc.config, "ANIME_ARENA_ADULT", False)
+    assert svc.searchable_site_count() == len(arena_sites.all_sites(adult=False))
+    monkeypatch.setattr(svc.config, "ANIME_ARENA_ADULT", True)
+    assert svc.searchable_site_count() == len(arena_sites.all_sites(adult=True))

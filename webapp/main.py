@@ -51,6 +51,8 @@ async def health():
         "anime_sources": [s[0] for s in sources],
         "anime_providers": [{"id": sid, "name": name} for sid, name in sources],
         "anime_site_count": anime_search.searchable_site_count(),
+        "anime_site_registered": anime_search.arena_site_count(),
+        "adult_arena_enabled": bool(__import__("config").ANIME_ADULT_SOURCES or __import__("config").ANIME_ARENA_ADULT),
         "manga_count": len(manga_service.list_manga_sources(include_adult=True)),
         "tube_count": len(TUBE_SOURCE_IDS),
         "tube_sources": [s["id"] for s in __import__("tube_sources").list_tube_sources()],

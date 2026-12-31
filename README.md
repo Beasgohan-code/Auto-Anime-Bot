@@ -24,8 +24,7 @@ MKV), and uploads with thumbnails to Telegram channels or private chats.
   `ANIME_ADULT_SOURCES`): Hianime, Anikoto, AnimeSalt, AnimeGG, AniWave,
   AnimeHeaven, HStream, Hentai4Free, HentaiVerse, HentaiMama TV, HentaiGasm 2,
   Hanime1, HentaiWorld, HentaiBros, HentaiSea, HentaiMoon, HentaiMama and the
-  **Arena catalogue**. The catalogue keeps 146 site adapters registered, with
-  dead hosts pruned into `DISABLED_KEYS` after a full live sweep (7 active).
+  **Arena catalogue**.
 - **Fan-out search**: every registered provider and the whole arena catalogue
   are queried in parallel with per-source timeouts. Failures are isolated, so
   one slow or dead site never breaks the search.
@@ -56,7 +55,7 @@ MKV), and uploads with thumbnails to Telegram channels or private chats.
 | `animegg` | animegg.org | direct stream extraction |
 | `aniwave` | animewave family | shared AniWave codebase |
 | `animeheaven` | animeheaven.me | dedicated provider on the arena adapter |
-| `arena` | 146-site catalogue (7 active) | one provider, per-site health |
+| `arena` | 146-site catalogue (117 searchable, 29 dead disabled) | one provider, per-site health |
 | `hstream2`, `h4free`, `hverse`, `hmamatv`, `hgasm2` | arena adult sites | dedicated arena adapters, adult-gated |
 | `hanime1`, `hentaiworld`, `hentaibros`, `hentaisea`, `hentaimoon`, `hentaimama` | tube hosts | tube-backed providers, adult-gated |
 
@@ -211,7 +210,9 @@ uvicorn webapp.main:app --host 0.0.0.0 --port 8080
 | `BOT_TOKEN` | — | Telegram bot token |
 | `API_ID` / `API_HASH` | — | Telegram API credentials |
 | `MAIN_CHANNEL` / `BACKUP_CHANNEL` / `LOG_CHANNEL` | — | Upload targets |
-| `ANIME_ADULT_SOURCES` | `0` | Include adult arena sites |
+| `ANIME_ADULT_SOURCES` | `0` | Include adult anime + arena sites in search |
+| `ANIME_ARENA_ADULT` | `ANIME_ADULT_SOURCES` | Explicitly include adult arena sites in search |
+| `ANIME_SEARCH_DEADLINE` | `8` | Whole-catalogue fan-out deadline (seconds) |
 | `MANGA_ADULT_SOURCES` | `0` | Include adult manga sources |
 | `TUBE_ENABLED` | `1` | Enable the tube path |
 | `QUALITIES` | `480p,720p,1080p,1080p HEVC,4K` | Encode profiles |
@@ -243,7 +244,7 @@ Latest results in this environment:
 | `scripts/selfcheck.py` | 91/91 passed |
 | `scripts/healthcheck.py --tube` | 21/21 tube sources healthy |
 | `scripts/upload_selftest.py` | 4/4 mock upload checks pass (MP4 video, MKV document, auto thumbnail, split parts) |
-| `scripts/healthcheck.py --anime` | 6 default providers healthy; arena sweep: 7/146 active after pruning 139 dead/blocked hosts |
+| `scripts/healthcheck.py --anime` | 6 default providers healthy; arena: 29 dead domains disabled, 117 sites searched (71 SFW / 117 adult-enabled) |
 
 ### Audit
 

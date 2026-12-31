@@ -52,7 +52,7 @@ fetch('/api/health').then(r=>r.json()).then(d=>{
     const s=document.createElement('span');s.className='chip';s.textContent=p.name;chips.appendChild(s);
   });
   const extra=document.createElement('span');extra.className='chip';
-  extra.textContent='+'+(d.anime_site_count||0)+' anime sites';chips.appendChild(extra);
+  extra.textContent='searching '+(d.anime_site_count||0)+' of '+(d.anime_site_registered||0)+' anime sites';chips.appendChild(extra);
   document.getElementById('n-anime').textContent=(d.anime_sources||[]).length;
   document.getElementById('n-tube').textContent=d.tube_count||0;
   document.getElementById('n-manga').textContent=d.manga_count||0;

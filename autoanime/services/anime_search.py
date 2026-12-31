@@ -163,7 +163,7 @@ def arena_site_labels() -> dict[str, str]:
 def available_anime_sources() -> list[tuple[str, str]]:
     out = []
     active = list(ANIME_SOURCES)
-    if config.ANIME_ADULT_SOURCES:
+    if config.ANIME_ADULT_SOURCES or getattr(config, "ANIME_ARENA_ADULT", False):
         active += ADULT_ANIME_SOURCES
     for sid in active:
         name = SOURCE_NAMES.get(sid, sid.title())
@@ -279,7 +279,8 @@ async def user_selection(user_id: int | None) -> tuple[str, list[str]]:
 def _searchable_universe() -> list[str]:
     """The ONE canonical site universe (adult policy applied exactly here)."""
     from anime_sources import arena_sites
-    return [s.key for s in arena_sites.all_sites(adult=bool(config.ANIME_ADULT_SOURCES))]
+    adult = bool(getattr(config, "ANIME_ARENA_ADULT", False) or config.ANIME_ADULT_SOURCES)
+    return [s.key for s in arena_sites.all_sites(adult=adult)]
 
 
 async def resolve_site_selection(user_id: int | None) -> tuple[list[str], int, int]:
@@ -563,8 +564,17 @@ async def search_anime(query: str, source: str = "all", limit: int | None = None
         providers = all_providers
 
     async def tracked(pid: str):
-        # site_keys are ARENA keys — legacy providers are searched unfiltered
-        res = await _search_one(pid, query, site_keys if pid == ARENA_PROVIDER else None)
+        # site_keys are ARENA keys — legacy providers are searched unfiltered.
+        # Every provider is bounded by the shared search deadline (+2s slack)
+        # so one slow site can never hold the whole fan-out.
+        budget = max(5.0, float(config.ANIME_SEARCH_DEADLINE) + 6.0)
+        try:
+            res = await asyncio.wait_for(
+                _search_one(pid, query, site_keys if pid == ARENA_PROVIDER else None),
+                timeout=budget,
+            )
+        except asyncio.TimeoutError:
+            res = []
         if progress_cb is not None:
             try:
                 progress_cb(pid, len(res or []), res or [])

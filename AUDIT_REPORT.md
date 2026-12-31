@@ -68,3 +68,23 @@ download engines, upload pipeline and UI cards.
 - Anime providers are 18 registered (7 active without adult mode); most
   arena adapters fail live search/series/stream from this network, so only
   the 7 passing ones remain active.
+
+
+## Pass 8 — full-catalogue search coverage
+
+| Area | Change |
+|---|---|
+| Arena coverage | Separated "searchable" from "stream-healthy": full 146-site liveness probe found 29 truly dead/parked domains (moved to `DISABLED_KEYS`); the other 117 sites (71 SFW, +46 adult with `ANIME_ADULT_SOURCES` / `ANIME_ARENA_ADULT`) are now searched on every query. Previous 139-key prune wrongly excluded sites that only failed stream resolution |
+| Search fan-out | `search_all` no longer skips health-cooldown sites; all searchable sites are attempted, down sites sorted last; concurrency raised to 96 lanes, 5 s per-site timeout, 8 s deadline, plus a per-provider budget in `search_anime` so a slow provider cannot stall the fan-out |
+| Adult setting | Added `ANIME_ARENA_ADULT` config (defaults to `ANIME_ADULT_SOURCES`) and coverage counters (`searchable_site_count`, `arena_site_count`) exposed through `/api/health` and the web UI ("searching X of Y anime sites") |
+| Tests | Added coverage test proving every searchable site is attempted even when marked down, and searchable-count tests for adult on/off |
+| Live check | Full search (`one piece`) with adult enabled completes in ~14 s and returns arena + legacy provider hits; arena alone returns 60 rows in ~6 s |
+
+### Remaining limitations
+
+- Many of the 117 searchable arena adapters still return no results or fail
+  stream resolution from this network (anti-bot/Cloudflare/upstream markup
+  drift); they remain searchable and are tracked by health state, but only a
+  subset produce playable streams.
+- Live Telegram upload confirmation still requires a bot token; the mock
+  pipeline check is `scripts/upload_selftest.py`.

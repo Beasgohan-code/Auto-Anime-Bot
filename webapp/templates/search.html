@@ -50,7 +50,7 @@ fetch('/api/health').then(r=>r.json()).then(d=>{
     c.onclick=()=>{sel.value=p.id;document.querySelectorAll('.chip').forEach(x=>x.classList.remove('on'));c.classList.add('on');};
     chips.appendChild(c);
   });
-  const s=document.createElement('span');s.className='chip';s.textContent=(d.anime_site_count||0)+' anime sites';
+  const s=document.createElement('span');s.className='chip';s.textContent='Searching '+(d.anime_site_count||0)+' / '+(d.anime_site_registered||0)+' anime sites';
   chips.appendChild(s);
 });
 async function run(kind){
